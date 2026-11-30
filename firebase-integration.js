@@ -2,6 +2,10 @@
 // (Firebase Auth, the default app; families use a separate 'family' app). RAM HQ
 // then checks the sign-in with Google and the STAFF tab on every request
 // (apps-script/Staff.gs), so nothing loads for an account that isn't approved.
+//
+// To open instantly, the workspace first shows the copy RAM HQ keeps in
+// Firebase (apps-script/Firebase.gs; firestore.rules lets only active STAFF read
+// it), then refreshes from RAM HQ in the background.
 import { firebaseConfig } from './firebase-config.js';
 
 const SUBMIT_URL = (window.BRYC_PORTAL || {}).submitUrl || '';
@@ -11,7 +15,7 @@ const status = document.getElementById('login-security-status');
 const staffStatus = document.getElementById('auth-status');
 const loginButton = document.getElementById('auth-login');
 const logoutButtons = [document.getElementById('auth-logout'), document.getElementById('login-logout')];
-let currentAuth = null, signOutFn = null, lastCheck = 0;
+let currentAuth = null, signOutFn = null, lastCheck = 0, F = null, db = null;
 
 function message(text, kind = '') { status.textContent = text; status.className = kind; }
 function lock(text, kind = '') {
@@ -22,6 +26,30 @@ function lock(text, kind = '') {
 function unlock(me) {
   workspace.hidden = false; loginScreen.hidden = true;
   staffStatus.textContent = `${me.name} · ${me.role} · ${me.email}`;
+}
+
+// A document from the Firebase copy: {data, updated}, or null if it isn't
+// there, can't be read, or takes too long (then RAM HQ answers instead).
+async function readCopy(path) {
+  if (!db) return null;
+  try {
+    const snap = await Promise.race([F.getDoc(F.doc(db, path)), new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 4000))]);
+    if (!snap.exists()) return null;
+    const d = snap.data(), when = d.updated;
+    return {data: typeof d.json === 'string' ? JSON.parse(d.json) : d,
+      updated: typeof when?.toDate === 'function' ? when.toDate() : when ? new Date(when) : null};
+  } catch (e) { console.warn('RAM Workspace: Firebase copy unavailable for ' + path, e?.code || e?.message || e); return null; }
+}
+
+// Approved staff see the copy right away. Anyone else waits for RAM HQ, which
+// gives the real answer (and the reason, if they're not approved).
+async function openFromCopy(user) {
+  const access = await readCopy('staffAccess/' + user.email.toLowerCase());
+  if (!access?.data.active) return null;
+  const copy = await readCopy('workspace/data');
+  if (!copy) return null;
+  const me = {email: access.data.email, name: access.data.name, role: access.data.role};
+  return Object.assign({me}, copy.data, {copiedAt: copy.updated});
 }
 logoutButtons.forEach(button => button?.addEventListener('click', async () => {
   if (currentAuth && signOutFn) await signOutFn(currentAuth);
@@ -52,12 +80,14 @@ if (!validConfig) {
   lock('SETUP NEEDED: Add the RAM HQ web app URL to portal-config.js (submitUrl). The workspace reads RAM HQ through it.');
 } else {
   try {
-    const [{initializeApp, getApps, getApp}, authSdk] = await Promise.all([
+    const [{initializeApp, getApps, getApp}, authSdk, firestoreSdk] = await Promise.all([
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
-      import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js')
+      import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+      import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-lite.js').catch(() => null)
     ]);
     const app = getApps().some(a => a.name === '[DEFAULT]') ? getApp() : initializeApp(firebaseConfig);
     const auth = authSdk.getAuth(app);
+    if (firestoreSdk) { F = firestoreSdk; db = F.getFirestore(app); }
     currentAuth = auth; signOutFn = authSdk.signOut;
     const provider = new authSdk.GoogleAuthProvider();
     provider.setCustomParameters({prompt: 'select_account', hd: 'thebryc.org'});
@@ -78,14 +108,25 @@ if (!validConfig) {
         return;
       }
       lock('Signed in. Loading RAM HQ…');
+      const fresh = staffApi('load');
+      fresh.catch(() => {});   // handled below
+      // Whichever answers first; the copy is skipped if RAM HQ is already back.
+      const copy = await Promise.race([openFromCopy(user), fresh.then(() => null, () => null)]);
+      if (attempt !== lastCheck) return;
+      if (copy) {
+        unlock(copy.me);
+        window.BRYCWorkspace?.load(copy, staffApi, {copy: true, readCopy});
+      }
       try {
-        const data = await staffApi('load');
+        const data = await fresh;
         if (attempt !== lastCheck) return;
         unlock(data.me);
-        window.BRYCWorkspace?.load(data, staffApi);
+        window.BRYCWorkspace?.load(data, staffApi, {readCopy});
       } catch (err) {
         if (attempt !== lastCheck) return;
-        lock(err.message, 'error');
+        // Not approved (or no longer): RAM HQ has the final say.
+        if (!copy || /approved|@thebryc\.org|sign in again/i.test(err.message)) { lock(err.message, 'error'); return; }
+        window.BRYCWorkspace?.feedback(`Showing the copy from ${copy.copiedAt ? copy.copiedAt.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}) : 'Firebase'}. ${err.message}`, true);
       }
     });
   } catch (e) { lock('Google sign-in could not load. Check your connection and refresh the page.', 'error'); }

@@ -1,7 +1,50 @@
-// CURRENT SAFE RULES: keep deployed until separate staff authorization is tested.
 rules_version = '2';
+
+// The fast copy of RAM HQ that the portal and the RAM Workspace open from
+// (apps-script/Firebase.gs writes it). Browsers can only read, and only their
+// own part. Apps Script writes with Google Cloud permissions, which these rules
+// don't apply to. Tests: tests/rules.test.mjs.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} { allow read, write: if false; }
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // A confirmed @thebryc.org Google account (staff sign in with Google; a
+    // family email-and-password account never counts, even with this domain).
+    function bryCGoogle() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower().matches('.+@thebryc[.]org');
+    }
+
+    // Listed and checked Active on the STAFF tab in RAM HQ.
+    function activeStaff() {
+      let access = /databases/$(database)/documents/staffAccess/$(request.auth.token.email.lower());
+      return bryCGoogle() && exists(access) && get(access).data.active == true;
+    }
+
+    // One family's (or student's) portal: only that account.
+    match /portal/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Staff can check their own access.
+    match /staffAccess/{email} {
+      allow get: if bryCGoogle() && request.auth.token.email.lower() == email;
+    }
+
+    // The RAM Workspace: active staff only.
+    match /workspace/{name} {
+      allow get: if activeStaff();
+    }
+    match /workspaceStudents/{brycId} {
+      allow get: if activeStaff();
+    }
+
+    // Nothing else, and no writes, deletes, or listing from a browser.
   }
 }

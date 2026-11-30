@@ -8,9 +8,12 @@ The BRYC admissions site at [thebryc.github.io/recruitment](https://thebryc.gith
 
 Everything is stored in **PY28 RAM HQ** (a Google Sheet) through its Apps Script web app. The scripts, and how to install and update them, are in [`apps-script/`](apps-script/README.md). `portal-config.js` holds the web app URL.
 
-Sign-in uses Firebase Authentication: email and password for families, and Google (`@thebryc.org`) for staff. Staff access is managed on the STAFF tab in RAM HQ. Firestore is no longer used. `firestore*.rules`, `SECURITY_TEST_PLAN.md`, and `tests/rules.test.mjs` are left from the earlier demo workspace and aren't used by the site.
+Sign-in uses Firebase Authentication: email and password for families, and Google (`@thebryc.org`) for staff. Staff access is managed on the STAFF tab in RAM HQ.
+
+To open instantly, the portal and workspace first show a copy that RAM HQ keeps in Firestore, then refresh from RAM HQ. `firestore.rules` lets a family read only its own copy and only active staff read the workspace; no browser can write. Setup is in [`apps-script/README.md`](apps-script/README.md#fast-loading-firebase-copy).
 
 ## Tests
 
 - Apps Script: `cd apps-script/test && node --test`
 - Browser: see [`tests/e2e/README.md`](tests/e2e/README.md)
+- Firestore rules (emulator, needs Java): `cd tests && npm ci && npm test`

@@ -78,11 +78,22 @@ function requireStaff(ss, user) {
 // Everything the workspace shows when it opens.
 function staffLoad(ss, staff) {
 
+  const data = workspaceData(ss);
+  // Keep the Firebase copy current with what this load just read.
+  try {
+    writeChanged([{ path: 'workspace/data', json: JSON.stringify(data) }, { path: 'workspace/schools', json: JSON.stringify(schoolDetails(ss)) }]
+      .concat(staffAccessEntries(ss)));
+  } catch (err) { console.error('Firebase sync (staff load): ' + err.message); }
+  return Object.assign({ me: { email: staff.email, name: staff.name, role: staff.role } }, data);
+}
+
+
+// The whole workspace (also copied to Firebase as workspace/data).
+function workspaceData(ss) {
+
   const students = masterRows(ss).map(studentSummary);
   const lists = staffLists(ss);
-
   return {
-    me: { email: staff.email, name: staff.name, role: staff.role },
     lists: lists,
     overview: overviewCounts(students, lists),
     students: students,
@@ -95,41 +106,48 @@ function staffLoad(ss, staff) {
 // One student: their MASTER record, application answers, and history.
 function staffStudent(ss, staff, payload) {
 
-  const id = cleanValue(payload.brycId);
-  const found = findMasterRecord(ss, id);
-  if (!found) throw new PortalError('We could not find that student.');
+  const student = studentDetail(ss, cleanValue(payload.brycId));
+  if (!student) throw new PortalError('We could not find that student.');
+  return { student: student };
+}
 
-  const byId = (sheetName) => {
-    const sheet = ss.getSheetByName(sheetName);
-    if (!sheet || sheet.getLastRow() < 2) return [];
-    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-    const idCol = headers.indexOf('BRYC ID');
+
+// Also copied to Firebase as workspaceStudents/{BRYC ID}.
+function studentDetail(ss, id) {
+
+  if (isBlank(id)) return null;
+  const master = readObjects(ss.getSheetByName(CONFIG.masterSheet));
+  const i = master.findIndex(r => cleanValue(r['BRYC ID']) === id);
+  if (i < 0) return null;
+  const values = master[i];
+  const md = displayTable(ss, CONFIG.masterSheet), display = {};
+  md.headers.forEach((h, c) => { if (h) display[h] = (md.rows[i] || [])[c] || ''; });
+
+  const byId = sheetName => {
+    const t = displayTable(ss, sheetName), idCol = t.headers.indexOf('BRYC ID');
     if (idCol < 0) return [];
-    return sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getDisplayValues()
-      .filter(r => cleanValue(r[idCol]) === id)
-      .map(r => { const o = {}; headers.forEach((h, i) => { if (h && cleanValue(r[i])) o[h] = r[i]; }); return o; });
+    return t.rows.filter(r => cleanValue(r[idCol]) === id)
+      .map(r => { const o = {}; t.headers.forEach((h, c) => { if (h && cleanValue(r[c])) o[h] = r[c]; }); return o; });
   };
-
   const latest = rows => rows.length ? rows[rows.length - 1] : null;
+
   // Emails for this student, plus household emails sent before they had a BRYC ID
   // (like "We received ..."), which are logged by household only.
-  const household = cleanValue(found.values['Household ID']);
+  const household = cleanValue(values['Household ID']);
   const emails = readObjects(ss.getSheetByName(PORTAL.emailLogSheet))
     .filter(r => cleanValue(r['BRYC ID']) === id || (household && isBlank(r['BRYC ID']) && cleanValue(r['Household ID']) === household))
     .slice(-10).reverse().map(r => ({ sentAt: isoDate(r['Sent At']), type: cleanValue(r.Type), subject: cleanValue(r.Subject), result: cleanValue(r.Result) }));
   const history = readObjects(ss.getSheetByName(STAFF.logSheet)).filter(r => cleanValue(r.Record) === id)
     .slice(-15).reverse().map(r => ({ time: isoDate(r.Time), staff: cleanValue(r.Staff), field: cleanValue(r.Field), from: cleanValue(r['Old Value']), to: cleanValue(r['New Value']) }));
 
-  return {
-    student: Object.assign(studentSummary(found.values), {
-      record: found.display,
-      application: latest(byId(CONFIG.forms.application.sheet)),
-      inquiry: latest(byId(CONFIG.forms.inquiry.sheet)),
-      referral: latest(byId(CONFIG.forms.referral.sheet)),
-      emails: emails,
-      history: history
-    })
-  };
+  return Object.assign(studentSummary(values), {
+    record: display,
+    application: latest(byId(CONFIG.forms.application.sheet)),
+    inquiry: latest(byId(CONFIG.forms.inquiry.sheet)),
+    referral: latest(byId(CONFIG.forms.referral.sheet)),
+    emails: emails,
+    history: history
+  });
 }
 
 
@@ -181,6 +199,7 @@ function staffUpdateStudent(ss, staff, payload) {
     if (changed.some(f => EMAIL_COLUMNS.includes(f))) sendStatusEmails(ss, [row]);
   });
 
+  syncAfterMasterChange(ss, [id]);
   return staffStudent(ss, staff, { brycId: id });
 }
 
@@ -188,17 +207,26 @@ function staffUpdateStudent(ss, staff, payload) {
 function staffSchool(ss, staff, payload) {
 
   const name = cleanValue(payload.school);
-  if (!schoolRows(ss).some(s => s.name === name)) throw new PortalError('We could not find that school.');
+  const school = schoolRows(ss).find(s => s.name === name);
+  if (!school) throw new PortalError('We could not find that school.');
+  return { school: Object.assign({}, school, schoolDetails(ss)[name] || { contacts: [], touchpoints: [] }) };
+}
 
-  const contacts = readObjects(ss.getSheetByName(STAFF.contactsSheet)).filter(r => cleanValue(r.School) === name)
-    .map(r => ({ id: cleanValue(r['Contact ID']), first: cleanValue(r['First Name']), last: cleanValue(r['Last Name']), title: cleanValue(r.Title),
-      email: cleanValue(r.Email), phone: cleanValue(r.Phone), method: cleanValue(r['Preferred Contact Method']),
-      primary: isTrue(r['Primary Contact']), status: cleanValue(r.Status) || 'Active', notes: cleanValue(r.Notes) }));
 
-  const touchpoints = readRows(ss.getSheetByName(STAFF.touchpointsSheet)).filter(t => cleanValue(t.values.School) === name)
-    .map(t => touchpointView(t)).sort((a, b) => (a.date < b.date ? 1 : -1));
+// Every school's contacts and touchpoints, by school name (also copied to
+// Firebase as workspace/schools).
+function schoolDetails(ss) {
 
-  return { school: Object.assign({}, schoolRows(ss).find(s => s.name === name), { contacts: contacts, touchpoints: touchpoints }) };
+  const out = {};
+  const forSchool = name => out[name] || (out[name] = { contacts: [], touchpoints: [] });
+  readObjects(ss.getSheetByName(STAFF.contactsSheet)).filter(r => !isBlank(r.School)).forEach(r => forSchool(cleanValue(r.School)).contacts.push({
+    id: cleanValue(r['Contact ID']), first: cleanValue(r['First Name']), last: cleanValue(r['Last Name']), title: cleanValue(r.Title),
+    email: cleanValue(r.Email), phone: cleanValue(r.Phone), method: cleanValue(r['Preferred Contact Method']),
+    primary: isTrue(r['Primary Contact']), status: cleanValue(r.Status) || 'Active', notes: cleanValue(r.Notes) }));
+  readRows(ss.getSheetByName(STAFF.touchpointsSheet)).filter(t => !isBlank(t.values.School))
+    .forEach(t => forSchool(cleanValue(t.values.School)).touchpoints.push(touchpointView(t)));
+  Object.values(out).forEach(d => d.touchpoints.sort((a, b) => (a.date < b.date ? 1 : -1)));
+  return out;
 }
 
 
@@ -224,6 +252,7 @@ function staffAddContact(ss, staff, payload) {
     logStaffChange(ss, staff, 'Add contact', f.School, 'Contact', '', `${f['First Name']} ${f['Last Name']}`, now);
   });
 
+  syncWorkspace(ss);
   return staffSchool(ss, staff, { school: f.School });
 }
 
@@ -247,6 +276,7 @@ function staffLogTouchpoint(ss, staff, payload) {
     logStaffChange(ss, staff, 'Log touchpoint', f.School, f.Type, '', f.Summary, new Date());
   });
 
+  syncWorkspace(ss);
   return staffSchool(ss, staff, { school: f.School });
 }
 
@@ -263,6 +293,7 @@ function staffCompleteFollowUp(ss, staff, payload) {
       writeRow(sheet, t.row, { 'Follow-up Done': true });
       logStaffChange(ss, staff, 'Complete follow-up', cleanValue(payload.school), 'Follow-up Done', 'FALSE', 'TRUE', new Date());
     });
+    syncWorkspace(ss);
     return staffLoad(ss, staff);
   }
 
@@ -420,6 +451,22 @@ function findMasterRecord(ss, id) {
   const display = {};
   headers.forEach((h, i) => { if (h) display[h] = shown[i]; });
   return { row: found.row, values: found.values, display: display };
+}
+
+
+// A tab's displayed values (dates as the sheet shows them), read once while syncing.
+function displayTable(ss, name) {
+
+  const key = 'display:' + name;
+  if (READ_MEMO && READ_MEMO[key]) return READ_MEMO[key];
+  const sheet = ss.getSheetByName(name);
+  let table = { headers: [], rows: [] };
+  if (sheet && sheet.getLastRow() >= 1 && sheet.getLastColumn() >= 1) {
+    const all = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getDisplayValues();
+    table = { headers: all[0], rows: all.slice(1) };
+  }
+  if (READ_MEMO) READ_MEMO[key] = table;
+  return table;
 }
 
 

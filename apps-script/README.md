@@ -1,6 +1,6 @@
 # RAM HQ script
 
-`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the staff side of the site (see [RAM Workspace](#ram-workspace-staff)).
+`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the staff side of the site (see [RAM Workspace](#ram-workspace-staff)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)).
 
 ## What it does
 
@@ -18,7 +18,7 @@ The public forms can only add submissions. The portal returns data only to a sig
 ## Install or update (about 15 minutes)
 
 1. **Upload folder.** In BRYC's Google Drive, create a folder such as `PY28 Application Uploads`. Share it only with admissions staff. Open it and copy the ID from the address bar (the part after `/folders/`).
-2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has three files: `Code.gs`, `Portal.gs`, and `Staff.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal` or `Staff` (Apps Script adds the `.gs`).
+2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has four files: `Code.gs`, `Portal.gs`, `Staff.gs`, and `Firebase.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal`, `Staff`, or `Firebase` (Apps Script adds the `.gs`).
 3. **Set the folder.** In Apps Script, open **Project Settings** (gear icon). Under **Script Properties**, add `UPLOAD_FOLDER_ID` with the folder ID from step 1.
 4. **Deploy.** Click **Deploy → New deployment**, choose **Web app**, and set:
    - Execute as: **Me (forrest@thebryc.org)**
@@ -107,7 +107,8 @@ Unsubmitted applications are kept until **July 31 of the school year they are fo
      "https://www.googleapis.com/auth/script.external_request",
      "https://www.googleapis.com/auth/script.send_mail",
      "https://www.googleapis.com/auth/script.scriptapp",
-     "https://www.googleapis.com/auth/script.container.ui"
+     "https://www.googleapis.com/auth/script.container.ui",
+     "https://www.googleapis.com/auth/datastore"
    ],
    ```
 
@@ -140,7 +141,41 @@ Google sign-in alone shows no records. An account that isn't Active on the STAFF
 
 **Changes work like editing MASTER by hand.** Setting a decision fills in Decision Date. Current RAM Status and Next Action recalculate, and the same family emails go out. For example, releasing a decision sends "A decision is ready." Every change is logged on the **STAFF_LOG** tab (time, who, record, field, old and new value), which is created the first time it's needed. A student's log also shows in their record.
 
-**One-time setup:** in the Firebase console, **Authentication → Sign-in method**, make sure **Google** is turned on, and keep `thebryc.github.io` under **Authorized domains**. The workspace no longer uses Firestore, so the old `staffAccess` approvals and the test sandbox are retired.
+**One-time setup:** in the Firebase console, **Authentication → Sign-in method**, make sure **Google** is turned on, and keep `thebryc.github.io` under **Authorized domains**. For instant loading, also set up the [Firebase copy](#fast-loading-firebase-copy).
+
+## Fast loading (Firebase copy)
+
+Apps Script takes a few seconds to answer, especially the first request after a quiet stretch. So RAM HQ keeps a copy of what each screen shows in **Firestore** (Firebase project `bryc-recruitment`), and the site opens from that copy in a fraction of a second:
+
+- **Families** see their portal (household, students, statuses, decisions, next steps) right after signing in. Opening an application waits a moment for RAM HQ, because saved answers are never copied.
+- **Staff** see the whole workspace right after Google sign-in, and a student's record or a school opens instantly. The sidebar says *Copy from 3:40 PM · checking RAM HQ…* until RAM HQ answers, then *Loaded 3:41 PM*.
+
+RAM HQ is still the record. Every save goes to RAM HQ first, and each page refreshes from RAM HQ a few seconds after it opens, so nobody works from an old copy.
+
+**How the copy stays current**
+- A family or staff change updates it the moment it's saved.
+- An edit typed into MASTER, STAFF, SCHOOLS, SCHOOL_CONTACTS, or SCHOOL_TOUCHPOINTS updates it right away (the same edit trigger that sends status emails).
+- The 15-minute background job checks everything and writes only what changed. Once a day it deletes copies of anything removed from RAM HQ.
+- If Firebase can't be reached, nothing breaks. Pages load straight from RAM HQ, just slower, and the next run catches up.
+
+**Who can read it** (`firestore.rules`): each family account can read only its own portal copy. The workspace copy is readable only by a confirmed `@thebryc.org` Google account that is Active on the STAFF tab. Removing someone from STAFF (or unchecking Active) removes their access to the copy too. No browser can write or delete anything; only this script can.
+
+**What's in it:** what the portal and workspace display. That includes household contact information, student records, and submitted applications (short responses and links to uploaded files, which still require Drive access to open). Draft answers and student invitations are not copied. Firestore encrypts stored data.
+
+### Firebase copy setup (one time, about 10 minutes)
+
+1. **Check that Firestore is on.** In the [Firebase console](https://console.firebase.google.com/), open `bryc-recruitment` → **Build → Firestore Database**. If it shows a **Data** tab, it's on. If it shows **Create database**, click it, choose **Start in production mode**, pick a US location (for example `us-central1`), and create it.
+2. **Publish the security rules.** On the same page, open the **Rules** tab, replace everything with the contents of `firestore.rules` from the repository, and click **Publish**. Do this before step 5, so nothing is ever readable without these rules.
+3. **Add the script.** In Apps Script, add a file named `Firebase` (**+ → Script**) and paste in `Firebase.gs`. Paste the new `Code.gs`, `Portal.gs`, and `Staff.gs` too.
+4. **Add the permission.** In `appsscript.json`, add `"https://www.googleapis.com/auth/datastore"` to `oauthScopes` (see step 5 of [Portal setup](#portal-setup-one-time)).
+5. **Test the connection.** Reload RAM HQ and choose **RAM HQ → Check Firebase connection**. Approve the new permission when Google asks. It should say *Firebase is connected* and how many records it copied. If it can't connect, the message lists what to check. The usual fix is making sure `forrest@thebryc.org` is an **Owner** or **Editor** of the project (Firebase console → gear icon → **Users and permissions**).
+6. **Deploy a new version.** **Deploy → Manage deployments → pencil → Version: New version → Deploy.**
+
+The old demo collections (`ramSandbox` and the earlier `staffAccess` entries named by user ID) aren't used. The new rules block them, and they can be deleted from the **Data** tab.
+
+The script writes as the account that owns it. If that ever can't work (for example, the owner leaves BRYC), create a service account in Google Cloud with the **Cloud Datastore User** role, download a JSON key, and paste the whole key into the script property `FIREBASE_SERVICE_ACCOUNT`. The script uses it instead.
+
+**Free tier:** the free plan allows 50,000 reads and 20,000 writes a day. A sign-in costs one to three reads. Writes happen only when something changes, plus one full rewrite every six hours (one write per household and student). BRYC's volume stays well inside both.
 
 ## Application dates
 
@@ -170,10 +205,12 @@ When an interest form is processed (within 15 minutes), the family gets a "Thank
 
 ## Tests
 
-`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, and `test/staff.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers:
+`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, `test/staff.test.mjs`, and `test/firebase.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers (Firestore is faked too):
 
 ```
 cd apps-script/test && node --test
 ```
 
 `tests/e2e` runs the full family journey in a browser against the same in-memory sheets. See its README.
+
+`tests/rules.test.mjs` checks `firestore.rules` in the Firestore emulator (needs Java): `cd tests && npm ci && npm test`.

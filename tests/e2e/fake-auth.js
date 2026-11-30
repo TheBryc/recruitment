@@ -6,7 +6,7 @@ const err = code => Object.assign(new Error(code), {code});
 const auths = {};
 function makeUser(rec) {
   return { uid: rec.uid, get email() { return rec.email; }, emailVerified: rec.verified,
-    async getIdToken() { return btoa(JSON.stringify({uid: rec.uid, email: rec.email, verified: this.emailVerified})); },
+    async getIdToken() { return btoa(JSON.stringify({uid: rec.uid, email: rec.email, verified: this.emailVerified, provider: rec.password === null ? 'google.com' : 'password'})); },
     async reload() { const r = db()[rec.email]; this.emailVerified = !!r?.verified; } };
 }
 window.__fakeVerify = email => { const d = db(); d[email].verified = true; save(d); };

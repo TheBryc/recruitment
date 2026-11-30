@@ -1,10 +1,12 @@
 // RAM Workspace: the staff view of RAM HQ. firebase-integration.js signs staff in
 // and passes in what RAM HQ returns, plus `api` for every later request
 // (see apps-script/Staff.gs). Everything families typed is escaped before it's shown.
+// Students and schools open from the Firebase copy first (`readCopy`), then
+// refresh from RAM HQ.
 (() => {
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-let data = null, api = null, drawerReturn = null, current = null;
+let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null;
 
 const PAGES = {
   overview: ['Recruitment overview', 'Where every student stands, and what needs attention.'],
@@ -45,12 +47,17 @@ $$('[data-jump]').forEach(b => b.addEventListener('click', () => navigate(b.data
 
 /* ---------- loading ---------- */
 
-function load(next, apiFn) {
+const clock = d => d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+
+// opts.copy: this is the Firebase copy and RAM HQ's answer is on its way.
+function load(next, apiFn, opts = {}) {
   data = next; if (apiFn) api = apiFn;
+  if (opts.readCopy) readCopy = opts.readCopy;
+  if (!opts.copy) schoolCopy = null;   // re-read the schools' copy next time
   const me = data.me || {};
   $('#ws-me-name').textContent = me.name || '';
   $('#ws-me-role').textContent = me.role ? `${me.role}${me.role === 'Admin' ? ' · can set and release decisions' : ''}` : '';
-  $('#ws-loaded').textContent = 'Loaded ' + new Date().toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+  $('#ws-loaded').textContent = opts.copy ? `Copy from ${data.copiedAt ? clock(data.copiedAt) : 'Firebase'} · checking RAM HQ…` : 'Loaded ' + clock(new Date());
   const years = [...new Set(data.students.map(s => s.year).filter(Boolean))].sort();
   const statuses = data.lists.ramStatus.concat([...new Set(data.students.map(s => s.ramStatus).filter(s => s && !data.lists.ramStatus.includes(s)))]);
   options($('#student-status'), statuses); options($('#student-year'), years); options($('#application-year'), years);
@@ -60,7 +67,7 @@ function load(next, apiFn) {
 }
 
 function reset() {
-  data = null; current = null; closeDrawer();
+  data = null; current = null; readCopy = null; schoolCopy = null; closeDrawer();
   ['#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#students-body', '#applications-body', '#workspace-tasks', '#schools-body']
     .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
 }
@@ -193,10 +200,20 @@ async function openStudent(id) {
   const summary = data.students.find(s => s.id === id);
   current = {kind: 'student', id};
   openDrawer('STUDENT', `<h2>${esc(summary ? nameOf(summary) : id)}</h2><p class="ws-detail-muted">Loading from RAM HQ…</p>`);
+  const fresh = api('student', {brycId: id});
+  fresh.catch(() => {});
+  let shown = null;
+  const copy = readCopy ? await Promise.race([readCopy('workspaceStudents/' + id), fresh.then(() => null, () => null)]) : null;
+  if (copy && current?.id === id) { shown = JSON.stringify(copy.data); renderStudent(copy.data); }
   try {
-    const out = await api('student', {brycId: id});
-    if (current?.id === id) renderStudent(out.student);
-  } catch (e) { if (current?.id === id) $('#workspace-detail-content').innerHTML = `<h2>${esc(id)}</h2><p class="ws-detail-warning">${esc(e.message)}</p>`; }
+    const out = await fresh;
+    // Re-draw only if RAM HQ differs and nobody has started editing.
+    if (current?.id === id && JSON.stringify(out.student) !== shown && !$('#ws-student-form')?.dataset.touched) renderStudent(out.student);
+  } catch (e) {
+    if (current?.id !== id) return;
+    if (shown) feedback(e.message, true);
+    else $('#workspace-detail-content').innerHTML = `<h2>${esc(id)}</h2><p class="ws-detail-warning">${esc(e.message)}</p>`;
+  }
 }
 
 function renderStudent(s) {
@@ -245,7 +262,9 @@ function renderStudent(s) {
     <h3>Changes from the workspace</h3>
     ${s.history.length ? `<ul class="ws-history">${s.history.map(h => `<li><strong>${esc(h.field)}: ${esc(h.from || 'blank')} → ${esc(h.to || 'blank')}</strong><small>${esc(h.staff)} · ${esc(fmt(h.time))}</small></li>`).join('')}</ul>` : '<p class="ws-detail-muted">None yet.</p>'}`;
 
-  $('#ws-student-form').addEventListener('submit', e => { e.preventDefault(); saveStudent(s); });
+  const form = $('#ws-student-form');
+  form.addEventListener('input', () => { form.dataset.touched = '1'; });
+  form.addEventListener('submit', e => { e.preventDefault(); saveStudent(s); });
 }
 
 async function saveStudent(s) {
@@ -274,10 +293,24 @@ async function saveStudent(s) {
 async function openSchool(name) {
   current = {kind: 'school', id: name};
   openDrawer('SCHOOL', `<h2>${esc(name)}</h2><p class="ws-detail-muted">Loading from RAM HQ…</p>`);
+  const fresh = api('school', {school: name});
+  fresh.catch(() => {});
+  let shown = null;
+  if (readCopy && !schoolCopy) schoolCopy = readCopy('workspace/schools');
+  const copy = schoolCopy ? await Promise.race([schoolCopy, fresh.then(() => null, () => null)]) : null, row = data.schools.find(s => s.name === name);
+  if (copy && row && current?.id === name) {
+    const school = Object.assign({}, row, copy.data[name] || {contacts: [], touchpoints: []});
+    shown = JSON.stringify(school); renderSchool(school);
+  }
   try {
-    const out = await api('school', {school: name});
-    if (current?.id === name) renderSchool(out.school);
-  } catch (e) { if (current?.id === name) $('#workspace-detail-content').innerHTML = `<h2>${esc(name)}</h2><p class="ws-detail-warning">${esc(e.message)}</p>`; }
+    const out = await fresh;
+    const typing = [...$$('#workspace-detail-content .ws-form')].some(f => f.dataset.touched);
+    if (current?.id === name && JSON.stringify(out.school) !== shown && !typing) renderSchool(out.school);
+  } catch (e) {
+    if (current?.id !== name) return;
+    if (shown) feedback(e.message, true);
+    else $('#workspace-detail-content').innerHTML = `<h2>${esc(name)}</h2><p class="ws-detail-warning">${esc(e.message)}</p>`;
+  }
 }
 
 function renderSchool(s) {
@@ -321,6 +354,7 @@ function renderSchool(s) {
   });
   send('#ws-contact-form', 'addContact', 'contact');
   send('#ws-touch-form', 'logTouchpoint', 'touchpoint');
+  $$('#workspace-detail-content .ws-form').forEach(f => f.addEventListener('input', () => { f.dataset.touched = '1'; }));
 }
 
 /* ---------- events ---------- */

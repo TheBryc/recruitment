@@ -289,7 +289,9 @@ function onIncomeReviewEdit(e, sheet) {
   if (!lock.tryLock(20000)) return;
   try {
     SpreadsheetApp.flush();
-    processIncomeReviews(SpreadsheetApp.getActiveSpreadsheet(), rows, editor);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    processIncomeReviews(ss, rows, editor);
+    try { syncEverything(ss); } catch (err) { console.error('Firebase sync: ' + err.message); }
   } finally {
     lock.releaseLock();
   }
@@ -305,11 +307,15 @@ function onMasterChange(e) {
   const sheet = e.range.getSheet();
   if (e.range.getLastRow() < 2) return;
   if (sheet.getName() === PORTAL.tasks.income.sheet) return onIncomeReviewEdit(e, sheet);
+  // Staff access and school tabs feed the workspace's Firebase copy.
+  if ([STAFF.sheet, STAFF.contactsSheet, STAFF.touchpointsSheet, PORTAL.schoolsSheet].includes(sheet.getName())) {
+    return syncWorkspace(SpreadsheetApp.getActiveSpreadsheet());
+  }
   if (sheet.getName() !== CONFIG.masterSheet) return;
 
   const headers = getHeaderMap(sheet);
-  const watched = EMAIL_COLUMNS.map(h => headers[normalizeHeader(h)]).filter(Boolean);
-  if (!watched.some(c => c >= e.range.getColumn() && c <= e.range.getLastColumn())) return;
+  const touches = names => names.map(h => headers[normalizeHeader(h)]).filter(Boolean)
+    .some(c => c >= e.range.getColumn() && c <= e.range.getLastColumn());
 
   const rows = [];
   for (let r = Math.max(2, e.range.getRow()); r <= e.range.getLastRow(); r++) rows.push(r);
@@ -318,7 +324,20 @@ function onMasterChange(e) {
   if (!lock.tryLock(20000)) return;   // the 15-minute job will catch it
   try {
     SpreadsheetApp.flush();
-    sendStatusEmails(SpreadsheetApp.getActiveSpreadsheet(), rows);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    // The plain onEdit below does this too; doing it here first means the
+    // Firebase copy gets the new status, whichever trigger runs first.
+    if (touches(CONFIG.statusDrivers)) {
+      rows.forEach(row => {
+        if (isBlank(getMasterValue(sheet, row, headers, 'BRYC ID'))) return;
+        if (!isBlank(getMasterValue(sheet, row, headers, 'Decision')) && isBlank(getMasterValue(sheet, row, headers, 'Decision Date'))) {
+          setMasterValue(sheet, row, headers, 'Decision Date', new Date());
+        }
+        recalculateOperationalFields(sheet, row);
+      });
+    }
+    if (touches(EMAIL_COLUMNS)) sendStatusEmails(ss, rows);
+    syncAfterMasterChange(ss, rows.map(row => getMasterValue(sheet, row, headers, 'BRYC ID')));
   } finally {
     lock.releaseLock();
   }
@@ -332,6 +351,7 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('RAM HQ')
     .addItem('Process new submissions now', 'processPendingNow')
+    .addItem('Check Firebase connection', 'checkFirebaseConnection')
     .addToUi();
 }
 
@@ -398,6 +418,12 @@ function processPending() {
       cleanUpOldDrafts(ss);
     } catch (err) {
       console.error('Draft cleanup: ' + err.message);
+    }
+    // Refresh the Firebase copy the portal and workspace load from (Firebase.gs).
+    try {
+      syncEverything(ss);
+    } catch (err) {
+      console.error('Firebase sync: ' + err.message);
     }
 
   } finally {
