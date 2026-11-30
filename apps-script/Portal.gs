@@ -152,7 +152,9 @@ function handlePortal(payload) {
     const action = actions[payload.action];
     if (!action) throw new PortalError('Unknown request.');
 
-    return jsonResponse(Object.assign({ ok: true }, action(ss, user, payload)));
+    const out = action(ss, user, payload);
+    afterPortalAction(ss, user, payload, out);
+    return jsonResponse(Object.assign({ ok: true }, out));
 
   } catch (err) {
 
@@ -161,6 +163,24 @@ function handlePortal(payload) {
     return jsonResponse({ ok: false, error: 'Something went wrong on our end. Please try again or contact BRYC admissions.' });
 
   }
+}
+
+
+// Keeps the Firebase copy (Firebase.gs) in step. A failure there never fails
+// the family's request: the portal still loads from RAM HQ.
+function afterPortalAction(ss, user, payload, out) {
+
+  const action = payload.action;
+  if (action === 'load') return saveFamilyCopy(out.state, user);
+  if (action === 'saveDraft' && cleanValue(payload.studentKey)) return;   // answers aren't copied; only a new application is
+  if (action === 'submitTask') {
+    // Follow-up forms change MASTER, which the workspace shows too.
+    const household = findHousehold(ss, user);
+    const ids = household ? readObjects(portalSheet(ss, PORTAL.draftsSheet))
+      .filter(d => d['Household ID'] === household['Household ID'] && !isBlank(d['BRYC ID'])).map(d => cleanValue(d['BRYC ID'])) : [];
+    return syncAfterMasterChange(ss, ids);
+  }
+  syncFamily(ss, user);
 }
 
 
@@ -1465,13 +1485,16 @@ function portalSheet(ss, name) {
 function readObjects(sheet) {
 
   if (!sheet || sheet.getLastRow() < 2) return [];
+  if (READ_MEMO && READ_MEMO[sheet.getName()]) return READ_MEMO[sheet.getName()];
   const width = sheet.getLastColumn();
   const headers = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues().map(values => {
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues().map(values => {
     const obj = {};
     headers.forEach((h, i) => { if (h && !(h in obj)) obj[h] = values[i]; });
     return obj;
   });
+  if (READ_MEMO) READ_MEMO[sheet.getName()] = rows;
+  return rows;
 }
 
 

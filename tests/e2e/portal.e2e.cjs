@@ -3,12 +3,12 @@ const {chromium} = require('playwright');
 const fs = require('fs');
 const D = __dirname, BASE = process.env.BASE || 'http://localhost:8766/';
 const admin = async a => (await fetch('http://localhost:8791/admin', {method: 'POST', body: JSON.stringify(a || {})})).json();
-const fakes = {'firebase-app.js': 'fake-app.js', 'firebase-auth.js': 'fake-auth.js', 'firebase-firestore.js': 'fake-firestore.js'};
+const fakes = {'firebase-app.js': 'fake-app.js', 'firebase-auth.js': 'fake-auth.js', 'firebase-firestore.js': 'fake-firestore.js', 'firebase-firestore-lite.js': 'fake-firestore.js'};
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 (async () => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({viewport: {width: 1280, height: 900}});
-  await ctx.route(/gstatic\.com\/firebasejs\/.*\/(firebase-[a-z]+\.js)/, r => { const f = r.request().url().match(/(firebase-[a-z]+\.js)/)[1];
+  await ctx.route(/gstatic\.com\/firebasejs\/.*\/(firebase-[a-z-]+\.js)/, r => { const f = r.request().url().match(/(firebase-[a-z-]+\.js)/)[1];
     r.fulfill({contentType: 'text/javascript', headers: {'Access-Control-Allow-Origin': '*'}, body: fs.readFileSync(D + '/' + fakes[f])}); });
   await ctx.route(/portal-config\.js/, r => r.fulfill({contentType: 'text/javascript', body: "window.BRYC_PORTAL={submitUrl:'http://localhost:8791/exec',openProgramYears:['2026-2027','2027-2028']};"}));
   await ctx.route(/typekit|use\.typekit|googletagmanager|thebryc\.org/, r => r.abort());

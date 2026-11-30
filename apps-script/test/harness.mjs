@@ -72,11 +72,33 @@ export function createEnv() {
   for (const [name, headers] of Object.entries(HEADERS)) sheets[name] = new Sheet(name, id++, headers);
   sheets.LISTS = new Sheet('LISTS', id++); LISTS.forEach(r => sheets.LISTS.appendRow(r));
   const savedFiles = [], mails = [], cache = new Map(), props = {}, trashed = [];
+  // A stand-in for Firestore: document path -> fields, plus every commit made.
+  const firestore = {docs: new Map(), commits: [], down: false};
+  const docPath = name => name.split('/documents/')[1];
+  const firestoreFetch = (url, opts) => {
+    const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+    if (firestore.down) return reply(403, {error: {message: 'Cloud Firestore API has not been used in project bryc-recruitment'}});
+    if (!/^Bearer \S+/.test(opts.headers.Authorization)) return reply(401, {error: {message: 'no token'}});
+    const path = url.split('/databases/(default)')[1];
+    if (path === '/documents:commit') {
+      const {writes} = JSON.parse(opts.payload);
+      firestore.commits.push(writes);
+      writes.forEach(w => { if (w.delete) firestore.docs.delete(docPath(w.delete)); else firestore.docs.set(docPath(w.update.name), w.update.fields); });
+      return reply(200, {writeResults: writes.map(() => ({}))});
+    }
+    const list = path.match(/^\/documents\/([^/?]+)\?/);
+    if (list) return reply(200, {documents: [...firestore.docs.keys()].filter(k => k.startsWith(list[1] + '/'))
+      .map(k => ({name: 'projects/bryc-recruitment/databases/(default)/documents/' + k}))});
+    return reply(404, {error: {message: 'not found'}});
+  };
   const ctx = {
     console: {error() {}, warn() {}, log() {}},
     SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n, id++)), getUrl: () => 'https://sheet' }), flush() {} },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v),
+      getAll: keys => Object.fromEntries(keys.filter(k => cache.has(k)).map(k => [k, cache.get(k)])),
+      putAll: values => Object.entries(values).forEach(([k, v]) => cache.set(k, v)) }) },
+    ScriptApp: { getOAuthToken: () => 'owner-token' },
     ContentService: { MimeType: {JSON: 'json'}, createTextOutput: t => ({ setMimeType: () => ({ body: JSON.parse(t) }) }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : ({INCOME_FOLDER_ID: 'income-folder', UPLOAD_FOLDER_ID: 'folder123'})[k]) ?? null, setProperty: (k, v) => { props[k] = v; } }) },
     Utilities: {
@@ -89,6 +111,7 @@ export function createEnv() {
     DriveApp: { getFolderById: folder => ({ createFile: blob => { savedFiles.push(Object.assign({folder}, blob)); return { getUrl: () => 'https://drive/' + blob.name, getSize: () => blob.bytes.length }; } }),
       getFileById: id => ({ setTrashed: v => { if (v) trashed.push(id); } }) },
     UrlFetchApp: { fetch: (url, opts) => {
+      if (url.startsWith('https://firestore.googleapis.com/')) return firestoreFetch(url, opts);
       let user = null;
       try { user = JSON.parse(Buffer.from(JSON.parse(opts.payload).idToken, 'base64').toString()); } catch (e) { user = null; }
       const ok = user && user.uid;
@@ -98,8 +121,10 @@ export function createEnv() {
     MailApp: { getRemainingDailyQuota: () => 100, sendEmail: m => mails.push(m) }
   };
   vm.createContext(ctx);
-  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
+  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
   // Tests run on March 1, 2027 unless they set another day with PORTAL.clock.
   vm.runInContext("PORTAL.clock = '2027-03-01T12:00:00-06:00'", ctx);
-  return {sheets, ctx, savedFiles, mails, props, trashed};
+  return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache,
+    // A Firestore document's copied JSON (or fields, for staffAccess).
+    doc: path => { const f = firestore.docs.get(path); return !f ? null : f.json ? JSON.parse(f.json.stringValue) : f; }};
 }

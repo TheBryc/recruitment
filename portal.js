@@ -2,6 +2,11 @@
 // Families sign in with email and password (Firebase Auth, a separate app from staff
 // sign-in). Everything they save goes to RAM HQ through the Apps Script web app,
 // which checks their sign-in token on every request.
+//
+// Right after sign-in the portal shows the copy RAM HQ keeps in Firebase
+// (apps-script/Firebase.gs; firestore.rules lets an account read only its own),
+// while the full record loads from RAM HQ. The copy has no saved answers or
+// invitations (`partial`), so opening an application waits for RAM HQ.
 import {firebaseConfig} from './firebase-config.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
@@ -20,6 +25,9 @@ const STAGES = ['Started', 'Submitted', 'Under review', 'Decision'];
 const STAGE_INDEX = {draft: 0, received: 1, review: 2, decision: 3};
 
 let A = null, auth = null, user = null, ready = false, state = null;
+let famApp = null, firestoreSdk = Promise.resolve(null);
+let loadingPortal = null; // the RAM HQ load in progress
+let applyAfterLoad = false; // they asked to apply while only the quick copy was showing
 let current = null;      // student key of the open application, 'new', or null
 let pending = null;      // where to go once sign-in finishes
 let taskCtx = null;      // {student, key} for the open follow-up form
@@ -146,6 +154,7 @@ window.BRYCGuard = name => {
 // "Apply" with no student picked: open the one draft in progress, or start the
 // first application. Anything else goes to the portal so they can choose.
 function chooseApplication() {
+  if (state?.partial) { applyAfterLoad = true; return false; }
   const role = accountRole();
   if (role === 'student') {
     const a = state.application;
@@ -290,7 +299,7 @@ function renderStudentHome(show) {
   if (!show) { box.replaceChildren(); return; }
   const a = state.application, g = a?.invite;
   const who = g ? [g.firstName, g.lastName].filter(Boolean).join(' ') : 'your parent/guardian';
-  const open = () => { loadStudentApp(a); go('apply'); };
+  const open = e => whenFull(e?.currentTarget, () => { loadStudentApp(state.application); go('apply'); });
   let title, text; const actions = [];
   if (!a) {
     title = 'Start your application';
@@ -595,10 +604,10 @@ function studentCard(s) {
 
   if (s.stage === 'draft' && s.fromStudent) {
     card.append(el('p', {text: `${first} started this application. Add your information, review it, and sign to submit. ${first}'s short responses stay in their own words.`}),
-      el('button', {class: 'btn btn-primary', type: 'button', text: 'Review and finish', onclick: () => { loadDraft(s); go('apply'); }}));
+      el('button', {class: 'btn btn-primary', type: 'button', text: 'Review and finish', onclick: e => whenFull(e.currentTarget, () => openDraft(s.studentKey))}));
   } else if (s.stage === 'draft') {
     card.append(el('p', {text: 'Your answers save as you go. Documents need to be attached again before you submit. Unfinished applications are kept until July 31 of the school year they are for.'}),
-      el('button', {class: 'btn btn-primary', type: 'button', text: 'Continue application', onclick: () => { loadDraft(s); go('apply'); }}));
+      el('button', {class: 'btn btn-primary', type: 'button', text: 'Continue application', onclick: e => whenFull(e.currentTarget, () => openDraft(s.studentKey))}));
   } else if (s.stage === 'received') {
     card.append(el('p', {text: `We received ${first}'s application. We will email you when it moves forward.`}));
   } else if (s.stage === 'review') {
@@ -673,6 +682,23 @@ function loadNew() {
   Object.entries(APP_FROM_HOUSEHOLD).forEach(([name, col]) => { if (hh[col]) setField(form, name, hh[col]); });
   syncReveals(form);
   setDraftHead('New application', '');
+}
+
+// From RAM HQ's latest, in case the list was drawn from the quick copy.
+function openDraft(key) {
+  const s = (state?.students || []).find(x => x.studentKey === key);
+  if (s && s.stage === 'draft') { loadDraft(s); go('apply'); }
+}
+
+// The quick copy has no saved answers, so opening an application waits for RAM HQ.
+async function whenFull(button, open) {
+  if (state?.partial) {
+    if (button) busy(button, true, 'Opening…');
+    const ok = await loadPortal();
+    if (button) busy(button, false);
+    if (!ok || state?.partial) return;
+  }
+  open();
 }
 
 function loadDraft(s) {
@@ -1120,22 +1146,49 @@ async function onUser(u) {
     else if (firstTime && activeView() === 'account') go('account', true);
     return;
   }
-  if (before?.uid !== u.uid) { state = recall(cacheKey()); }
+  if (before?.uid !== u.uid) { state = recall(cacheKey()); applyAfterLoad = false; }
+  const full = loadPortal();
   renderPortal();
   // Go where they were headed, or to the portal if they just signed in.
   const target = pending || (activeView() === 'account' ? 'portal' : null);
   pending = null;
-  let applyAfterLoad = false;
   if (target === 'apply') {
-    if (state && chooseApplication()) go('apply', firstTime); else { go('portal', firstTime); applyAfterLoad = !state; }
+    if (state && chooseApplication()) go('apply', firstTime); else { go('portal', firstTime); applyAfterLoad = applyAfterLoad || !state; }
   } else if (target) go(target, firstTime);
-  await loadPortal();
+  if (!state) { await quickCopy(u, full); if (user === u && state?.partial) renderPortal(); }
+  await full;
+  if (user !== u) return;
   if (recall('bryc-invite')) { await acceptFromLink(); return; }
-  if (applyAfterLoad && activeView() === 'portal' && chooseApplication()) go('apply', true);
+  openApplyIfWaiting();
 }
 
-// Load the portal; on failure, say why and offer a retry.
-async function loadPortal() {
+// This account's copy from Firebase, shown until RAM HQ answers. Skipped if
+// RAM HQ answers first, it's missing (a new account), or it can't be read.
+async function quickCopy(u, full) {
+  const F = await firestoreSdk;
+  if (!F || !famApp) return;
+  try {
+    const read = F.getDoc(F.doc(F.getFirestore(famApp), 'portal', u.uid));
+    const snap = await Promise.race([read, full.then(() => null), new Promise(done => setTimeout(done, 4000))]);
+    if (!snap?.exists() || user !== u || state) return;
+    state = Object.assign(JSON.parse(snap.data().json), {partial: true});
+    syncApplicationWindows();
+  } catch (e) { console.warn('BRYC portal: quick copy unavailable', e?.code || e?.message || e); }
+}
+
+function openApplyIfWaiting() {
+  if (!applyAfterLoad || !state || state.partial) return;
+  applyAfterLoad = false;
+  if (activeView() === 'portal' && chooseApplication()) go('apply', true);
+}
+
+// Load the portal from RAM HQ (one request at a time); on failure, say why
+// and offer a retry. Resolves true once loaded.
+function loadPortal() {
+  if (!loadingPortal) loadingPortal = loadFromRamHq().finally(() => { loadingPortal = null; });
+  return loadingPortal;
+}
+async function loadFromRamHq() {
   const box = $('#portal-error');
   box.textContent = '';
   if (!state) $('#portal-loading').hidden = false;
@@ -1143,7 +1196,7 @@ async function loadPortal() {
   catch (err) {
     if (!state) $('#portal-loading').hidden = true;
     box.replaceChildren(el('span', {text: err.message + ' '}),
-      el('button', {class: 'inline-link', type: 'button', text: 'Try again', onclick: () => loadPortal()}));
+      el('button', {class: 'inline-link', type: 'button', text: 'Try again', onclick: async () => { if (await loadPortal()) openApplyIfWaiting(); }}));
     return false;
   }
 }
@@ -1158,10 +1211,12 @@ async function start() {
   if (appApi()) initApplication(); else document.addEventListener('bryc:app-ready', initApplication, {once: true});
   // Whatever page opened before this script loaded gets checked now.
   if (PROTECTED.includes(activeView())) { pending = activeView(); go('portal', true); }
+  // Only for the quick copy; the portal works without it.
+  firestoreSdk = import(SDK + 'firebase-firestore-lite.js').catch(() => null);
   try {
     const [appSdk, authSdk] = await Promise.all([import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js')]);
     A = authSdk;
-    const fam = appSdk.getApps().find(a => a.name === 'family') || appSdk.initializeApp(firebaseConfig, 'family');
+    const fam = famApp = appSdk.getApps().find(a => a.name === 'family') || appSdk.initializeApp(firebaseConfig, 'family');
     auth = A.getAuth(fam);
     A.onAuthStateChanged(auth, u => { onUser(u); });
   } catch (err) {
