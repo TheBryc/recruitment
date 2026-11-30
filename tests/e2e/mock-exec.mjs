@@ -12,7 +12,7 @@ env.sheets.SCHOOL_TOUCHPOINTS = new Sheet('SCHOOL_TOUCHPOINTS', 82, ['Touchpoint
 // SCHOOLS with RAM HQ's columns.
 env.sheets.SCHOOLS = new Sheet('SCHOOLS', 83, ['School', 'School District', 'School Parish', 'Notes', 'Transportation Route (From PY27)', 'School ID', 'Partnership Status',
   'BRYC Campus', 'Program Day', 'Staff Lead', 'Main Phone', 'Address', 'Website', 'Primary Contact', '# Contacts', 'Last Touchpoint', 'Next Follow-up']);
-for (const s of [['Thrive Academy', 'Thrive Academy', 'East Baton Rouge', '', 'Yes', 'SCH-087'], ['Brusly High School', 'West Baton Rouge Parish School System', 'West Baton Rouge', '', 'No', 'SCH-089']]) env.sheets.SCHOOLS.appendRow(s);
+for (const s of [['Thrive Academy', 'Thrive Academy', 'East Baton Rouge', '', 'Yes', 'SCH-087', 'Active', 'Downtown'], ['Brusly High School', 'West Baton Rouge Parish School System', 'West Baton Rouge', '', 'No', 'SCH-089']]) env.sheets.SCHOOLS.appendRow(s);
 const send = (res, code, obj) => { res.writeHead(code, {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}); res.end(JSON.stringify(obj)); };
 // Apps Script takes a few seconds to answer; set with {op: 'delay', value: ms}.
 let execDelay = 0;
