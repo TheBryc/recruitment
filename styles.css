@@ -711,3 +711,45 @@ label.locked input[type="radio"]{cursor:not-allowed}
 #portal-body[data-mode="student"] .family-only,#portal-body[data-mode="choose"] .family-only{display:none!important}
 .signup-role{margin:0 0 14px;padding:0;border:0}
 @media(max-width:600px){.student-home,.role-card{padding:20px}.invite-card{padding:16px 18px}}
+
+/* RAM Workspace on real RAM HQ data: detail drawer forms, answers, contacts, history. */
+.workspace-detail{width:min(600px,100vw)}
+.workspace-detail h3{font-size:1.05rem;margin:28px 0 12px;padding-top:18px;border-top:1px solid #eee}
+.ws-badges{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.ws-form{display:grid;gap:4px}
+.ws-form label{display:block;font-size:.8rem;font-weight:800;color:#55565c;margin-bottom:10px}
+.ws-form input,.ws-form select,.ws-form textarea{display:block;width:100%;margin-top:6px;padding:10px 12px;border:1px solid #cfcfd5;border-radius:6px;font:inherit;font-weight:400;color:#161616;background:#fff}
+.ws-form textarea{resize:vertical}
+.ws-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.ws-form .ws-check,.ws-check{display:flex;align-items:center;gap:10px;font-weight:700;color:#161616}
+.ws-form .ws-check input,.ws-check input{width:18px;height:18px;margin:0;accent-color:var(--pink)}
+.ws-form .btn{justify-self:start;margin-top:4px}
+.ws-form-msg{font-size:.84rem;color:#55565c;margin:6px 0 0;min-height:1.2em}
+.ws-detail-field input,.ws-detail-field textarea{display:block;width:100%;padding:12px;border:1px solid #ccc;border-radius:5px;margin-top:8px;font:inherit;font-weight:400}
+.ws-answers{display:grid;gap:12px}
+.ws-answer strong{display:block;font-size:.78rem;color:#6b6b72;margin-bottom:3px}
+.ws-answer p{margin:0;white-space:pre-wrap;font-size:.92rem;background:#fafafb;border:1px solid #eee;border-radius:8px;padding:10px 12px}
+.ws-answer-short{display:grid;grid-template-columns:1fr 1.3fr;gap:10px;font-size:.88rem}
+.ws-answer-short strong{margin:0}
+.ws-history,.ws-contacts{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.ws-history li,.ws-contacts li{border:1px solid #eee;border-radius:8px;padding:10px 12px;font-size:.88rem}
+.ws-history small,.ws-contacts small{display:block;color:#7b7b80;font-size:.76rem;margin-top:2px}
+.ws-history p,.ws-contacts p{margin:6px 0 0;white-space:pre-wrap}
+.ws-contacts li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px}
+.ws-contacts li.left{opacity:.65}
+.ws-contacts .ws-badge{margin-left:6px}
+.ws-contact-links{font-size:.84rem;text-align:right}
+.ws-contacts li>p{flex-basis:100%}
+.ws-add{margin:12px 0 16px;border:1px dashed #d6d6dc;border-radius:8px;padding:10px 14px}
+.ws-add summary{cursor:pointer;font-weight:800;color:var(--pink-text);font-size:.9rem}
+.ws-add[open] summary{margin-bottom:12px}
+.workspace-hint{font-size:.84rem;color:#6b6b72;margin:-6px 0 14px}
+.ws-row-end{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.ws-task .btn.ws-small{padding:7px 14px;min-height:0;font-size:.82rem}
+.ws-empty-line{color:#7b7b80;font-size:.88rem;margin:0}
+.workspace-feedback.error{border-color:#f2a7b9;background:#fff0f3;color:var(--pink-text);font-weight:700}
+.ws-refresh{justify-self:start;padding:0;margin-top:6px;color:#ff8aae}
+.ws-refresh:disabled{opacity:.5}
+@media(max-width:600px){.ws-form-grid,.ws-answer-short{grid-template-columns:1fr}.ws-contact-links{text-align:left}.workspace-detail{padding:20px}}
+/* Phones: the workspace column can shrink, so the section menu scrolls sideways instead of widening the page. */
+@media(max-width:850px){.workspace-v18{grid-template-columns:minmax(0,1fr)}.workspace-v18 .staff-side{min-width:0}}

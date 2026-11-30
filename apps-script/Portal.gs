@@ -805,7 +805,7 @@ function schoolInfo(ss) {
   readObjects(ss.getSheetByName(PORTAL.schoolsSheet)).forEach(r => {
     const name = cleanValue(r.School);
     if (name) out[normalizeText(name)] = { name: name, district: cleanValue(r['School District']), parish: cleanValue(r['School Parish']),
-      route: /^y/i.test(cleanValue(r['Transportation Route'])) };
+      route: /^y/i.test(cleanValue(r['Transportation Route'] || r['Transportation Route (From PY27)'])) };
   });
   return out;
 }

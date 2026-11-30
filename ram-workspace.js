@@ -1,62 +1,342 @@
+// RAM Workspace: the staff view of RAM HQ. firebase-integration.js signs staff in
+// and passes in what RAM HQ returns, plus `api` for every later request
+// (see apps-script/Staff.gs). Everything families typed is escaped before it's shown.
 (() => {
 'use strict';
-const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
-const prospectSeed=[
-{id:'DEMO-P001',name:'Jordan Sample',school:'Baton Rouge Magnet High School',grade:9,source:'Inquiry',status:'New',action:'Send application link',due:'2026-10-22'},
-{id:'DEMO-P002',name:'Avery Example',school:'Scotlandville Magnet High School',grade:8,source:'Referral',status:'Contacted',action:'Confirm family interest',due:'2026-10-23'},
-{id:'DEMO-P003',name:'Taylor Placeholder',school:'East Ascension High School',grade:10,source:'School outreach',status:'Application invited',action:'Follow up on invitation',due:'2026-10-24'},
-{id:'DEMO-P004',name:'Morgan Sample',school:'Zachary High School',grade:11,source:'Inquiry',status:'Applied',action:'Confirm transcript',due:'2026-10-26'},
-{id:'DEMO-P005',name:'Casey Example',school:'Thrive Academy',grade:8,source:'Referral',status:'New',action:'First outreach',due:'2026-10-22'},
-{id:'DEMO-P006',name:'Riley Placeholder',school:'Liberty Magnet High School',grade:9,source:'School outreach',status:'Contacted',action:'Check in with guardian',due:'2026-10-27'},
-{id:'DEMO-P007',name:'Parker Sample',school:'Woodlawn High School',grade:10,source:'Inquiry',status:'Application invited',action:'Application reminder',due:'2026-10-28'},
-{id:'DEMO-P008',name:'Jamie Example',school:'Brusly High School',grade:11,source:'Referral',status:'Applied',action:'Prepare initial review',due:'2026-10-29'}];
-const applicationSeed=[
-{id:'DEMO-A101',name:'Morgan Sample',school:'Zachary High School',grade:11,date:'2026-10-16',status:'Received',year:'2027–2028'},
-{id:'DEMO-A102',name:'Jamie Example',school:'Brusly High School',grade:11,date:'2026-10-17',status:'Under review',year:'2027–2028'},
-{id:'DEMO-A103',name:'Alex Test',school:'Central High School',grade:9,date:'2026-10-14',status:'Decision ready',year:'2027–2028'},
-{id:'DEMO-A104',name:'Robin Fiction',school:'Madison Preparatory Academy',grade:8,date:'2026-10-13',status:'Admitted',year:'2027–2028'},
-{id:'DEMO-A105',name:'Sydney Sample',school:'Tara High School',grade:10,date:'2026-10-11',status:'Waitlisted - Capacity',year:'2027–2028'},
-{id:'DEMO-A106',name:'Drew Example',school:'Port Allen High School',grade:12,date:'2026-10-12',status:'Denied',year:'2027–2028'}];
-const taskSeed=[
-{id:'DEMO-T01',name:'Jordan Sample',action:'Send application link',priority:'High',owner:'RAM Team',due:'2026-10-22',done:false},
-{id:'DEMO-T02',name:'Avery Example',action:'Confirm guardian interest',priority:'High',owner:'RAM Team',due:'2026-10-23',done:false},
-{id:'DEMO-T03',name:'Taylor Placeholder',action:'Follow up on invitation',priority:'Normal',owner:'Recruitment',due:'2026-10-24',done:false},
-{id:'DEMO-T04',name:'Casey Example',action:'Complete first outreach',priority:'High',owner:'Recruitment',due:'2026-10-22',done:false},
-{id:'DEMO-T05',name:'Jamie Example',action:'Review application materials',priority:'Normal',owner:'Admissions',due:'2026-10-26',done:false},
-{id:'DEMO-T06',name:'Riley Placeholder',action:'Call guardian',priority:'Normal',owner:'RAM Team',due:'2026-10-27',done:true}];
-let prospects=structuredClone(prospectSeed),applications=structuredClone(applicationSeed),tasks=structuredClone(taskSeed);
-let schoolDirectory=[],selectedBeforeDrawer=null;
-const pages={overview:['Recruitment overview','Your recruitment pipeline, priorities, and next actions.'],prospects:['Prospects & inquiries','Track prospective Fellows from first contact to application.'],applications:['Application review','Manage reviews and simulate admissions decisions.'],followups:['Follow-up tracker','Stay on top of next actions and outreach.'],schools:['School partnerships','Search and review recruitment activity across schools.'],fellows:['Fellow management','Existing Fellows will be connected after secure migration.']};
-function escapeHTML(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function search(row,q){return Object.values(row).join(' ').toLowerCase().includes(q.toLowerCase().trim());}
-function badge(value){let kind=/Admitted|Applied|Completed/.test(value)?'green':/New|High|Decision ready/.test(value)?'pink':/Denied/.test(value)?'gray':'';return `<span class="ws-badge ${kind}">${escapeHTML(value)}</span>`;}
-function feedback(s){const e=$('#workspace-feedback');e.textContent=s;e.hidden=!s;}
-function navigate(name){if(!pages[name])return;$$('[data-staff-tab]').forEach(el=>{el.classList.toggle('chosen',el.dataset.staffTab===name);el.setAttribute('aria-current',el.dataset.staffTab===name?'page':'false')});$$('.staff-tab').forEach(el=>el.classList.toggle('active',el.id==='staff-'+name));$('#staff-heading').textContent=pages[name][0];$('#staff-description').textContent=pages[name][1];feedback('');window.scrollTo({top:0,behavior:'instant'});}
-$$('[data-staff-tab]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.staffTab)));
-$$('[data-jump]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.jump)));
-function renderAll(){renderMetrics();renderProspects();renderApplications();renderTasks();}
-function renderMetrics(){const values=[['Prospects',prospects.length,'Fictional inquiry and referral records'],['Applications',applications.length,'Sample submissions'],['Awaiting review',applications.filter(a=>['Received','Under review','Decision ready'].includes(a.status)).length,'Sample pending applications'],['Open follow-ups',tasks.filter(t=>!t.done).length,'Sample tasks to complete']];$('#workspace-metrics').innerHTML=values.map(([title,value,note])=>`<div class="workspace-metric"><span>${escapeHTML(title)}</span><strong>${value}</strong><small>${escapeHTML(note)}</small></div>`).join('');const stages=[['Inquiries',prospects.length],['Applied',applications.length],['Decision ready',applications.filter(a=>a.status==='Decision ready').length],['Admitted',applications.filter(a=>a.status==='Admitted').length]];const mx=Math.max(...stages.map(x=>x[1]),1);$('#workspace-pipeline').innerHTML=stages.map(([name,count])=>`<div class="ws-pipeline"><div><span>${escapeHTML(name)}</span><strong>${count}</strong></div><div class="ws-pipeline-track"><i style="width:${Math.max(3,100*count/mx)}%"></i></div></div>`).join('');$('#workspace-priority-list').innerHTML=tasks.filter(x=>!x.done).slice(0,4).map(t=>`<div class="ws-list-row"><div><strong>${escapeHTML(t.action)}</strong><small>${escapeHTML(t.name)} · Due ${escapeHTML(t.due)}</small></div>${badge(t.priority)}</div>`).join('');$('#workspace-recent').innerHTML=applications.slice(0,4).map(a=>`<div class="ws-list-row"><div><strong>${escapeHTML(a.name)}</strong><small>${escapeHTML(a.school)} · ${escapeHTML(a.date)}</small></div>${badge(a.status)}</div>`).join('');}
-function renderProspects(){let q=$('#prospect-search').value,source=$('#prospect-source').value,status=$('#prospect-status').value;let matches=prospects.filter(p=>search(p,q)&&(source==='all'||p.source===source)&&(status==='all'||p.status===status));$('#prospects-body').innerHTML=matches.map(p=>`<tr><td><strong>${escapeHTML(p.name)}</strong><small>${p.id}</small></td><td>${escapeHTML(p.school)}<small>Grade ${p.grade}</small></td><td>${escapeHTML(p.source)}</td><td>${badge(p.status)}</td><td>${escapeHTML(p.action)}<small>${escapeHTML(p.due)}</small></td><td><button class="workspace-row-button" data-open-prospect="${p.id}">View →</button></td></tr>`).join('')||'<tr><td colspan="6" class="ws-no-results">No prospects match these filters.</td></tr>';$('#prospects-count').textContent=`Showing ${matches.length} of ${prospects.length} fictional prospects`}
-function renderApplications(){let q=$('#application-search').value,status=$('#application-status').value,grade=$('#application-grade').value;let matches=applications.filter(a=>search(a,q)&&(status==='all'||a.status===status)&&(grade==='all'||String(a.grade)===grade));$('#applications-body').innerHTML=matches.map(a=>`<tr><td><strong>${escapeHTML(a.name)}</strong><small>${a.id}</small></td><td>${escapeHTML(a.school)}</td><td>${a.grade}th</td><td>${escapeHTML(a.date)}</td><td>${badge(a.status)}</td><td><button class="workspace-row-button" data-open-application="${a.id}">Review →</button></td></tr>`).join('')||'<tr><td colspan="6" class="ws-no-results">No applications match these filters.</td></tr>';$('#applications-count').textContent=`Showing ${matches.length} of ${applications.length} fictional applications`}
-function renderTasks(){let q=$('#task-search').value,priority=$('#task-priority').value,view=$('#task-view').value;let matches=tasks.filter(t=>search(t,q)&&(priority==='all'||priority===t.priority)&&(view==='all'||(view==='open'&&!t.done)||(view==='done'&&t.done)));$('#workspace-tasks').innerHTML=matches.map(t=>`<div class="ws-task ${t.done?'done':''}"><label class="ws-task-check"><input type="checkbox" data-task="${t.id}" ${t.done?'checked':''} aria-label="Mark ${escapeHTML(t.action)} for ${escapeHTML(t.name)} complete"></label><div><strong>${escapeHTML(t.action)}</strong><small>${escapeHTML(t.name)} · ${escapeHTML(t.owner)} · Due ${escapeHTML(t.due)}</small></div>${badge(t.priority)}</div>`).join('')||'<div class="ws-no-results">No follow-ups match your filters.</div>';$('#tasks-count').textContent=`Showing ${matches.length} of ${tasks.length} fictional tasks`}
-async function renderSchools(){let q=$('#schools-search').value.toLowerCase().trim(),activityOnly=$('#schools-view').value==='activity';const sample={'Baton Rouge Magnet High School':'Sample presentation','Scotlandville Magnet High School':'Sample referral outreach','Thrive Academy':'Sample school partnership','East Ascension High School':'Sample counselor contact','Zachary High School':'Sample information session'};const filtered=schoolDirectory.filter(s=>s.toLowerCase().includes(q)&&(!activityOnly||sample[s]));$('#schools-body').innerHTML=filtered.map(s=>`<tr><td><strong>${escapeHTML(s)}</strong></td><td>${sample[s]?badge('Sample activity'):'Not yet tracked'}</td><td>${escapeHTML(sample[s]||'—')}</td></tr>`).join('')||'<tr><td colspan="3" class="ws-no-results">No schools match your filters.</td></tr>';$('#schools-count').textContent=`Showing ${filtered.length} of ${schoolDirectory.length} directory schools`}
-function drawer(html){selectedBeforeDrawer=document.activeElement;$('#workspace-detail-content').innerHTML=html;$('#workspace-detail-backdrop').hidden=false;$('#workspace-detail').hidden=false;document.body.classList.add('ws-drawer-open');$('#workspace-detail-close').focus();}
-function closeDrawer(){document.body.classList.remove('ws-drawer-open');$('#workspace-detail').hidden=true;$('#workspace-detail-backdrop').hidden=true;$('#workspace-detail-content').replaceChildren();selectedBeforeDrawer?.focus()}
-function saveNote(){return window.BRYCSandbox?.active?'Changes save to your fictional test sandbox.':'Changes affect this open page only and reset when you refresh.';}
-async function persistChange(collection, id, changes){
- if(window.BRYCSandbox?.active){await window.BRYCSandbox.update(collection,id,changes);return true;}
- return false;
-}
-function prospectDetails(id){const p=prospects.find(x=>x.id===id);if(!p)return;drawer(`<h2>${escapeHTML(p.name)}</h2><p class="ws-detail-muted">${p.id} · Fictional prospect</p><dl class="ws-detail-list"><dt>School</dt><dd>${escapeHTML(p.school)}</dd><dt>Current grade</dt><dd>${p.grade}</dd><dt>Recruitment source</dt><dd>${escapeHTML(p.source)}</dd><dt>Next action</dt><dd>${escapeHTML(p.action)} · ${escapeHTML(p.due)}</dd></dl><label class="ws-detail-field">Prospect status<select id="drawer-prospect-status">${['New','Contacted','Application invited','Applied'].map(s=>`<option value="${s}" ${p.status===s?'selected':''}>${s}</option>`).join('')}</select></label><button class="btn btn-primary" id="save-prospect-demo">Update demo status</button><p class="ws-detail-muted">${saveNote()}</p>`);$('#save-prospect-demo').addEventListener('click',async()=>{const next=$('#drawer-prospect-status').value;const btn=$('#save-prospect-demo');btn.disabled=true;try{const saved=await persistChange('prospects',p.id,{status:next});p.status=next;closeDrawer();renderAll();feedback(saved?'Fictional prospect status saved securely to the test sandbox.':'Demo prospect status changed in this session only.');}catch(e){btn.disabled=false;feedback('Save was denied or unavailable. No change was applied.');}})}
-function applicationDetails(id){const a=applications.find(x=>x.id===id);if(!a)return;drawer(`<h2>${escapeHTML(a.name)}</h2><p class="ws-detail-muted">${a.id} · Fictional application</p><dl class="ws-detail-list"><dt>Academic year</dt><dd>${escapeHTML(a.year)}</dd><dt>School</dt><dd>${escapeHTML(a.school)}</dd><dt>Grade</dt><dd>${a.grade}</dd><dt>Submitted</dt><dd>${escapeHTML(a.date)}</dd></dl><div class="ws-detail-warning">Test workflow only. These fictional applications do not include real essays, transcripts, or financial records.</div><label class="ws-detail-field">Review / decision status<select id="drawer-application-status">${['Received','Under review','Decision ready','Admitted','Waitlisted - Capacity','Denied'].map(s=>`<option value="${s}" ${a.status===s?'selected':''}>${s}</option>`).join('')}</select></label><button class="btn btn-primary" id="save-application-demo">Update demo decision</button><p class="ws-detail-muted">No admission emails are sent. ${saveNote()}</p>`);$('#save-application-demo').addEventListener('click',async()=>{const next=$('#drawer-application-status').value;const btn=$('#save-application-demo');btn.disabled=true;try{const saved=await persistChange('applications',a.id,{status:next});a.status=next;closeDrawer();renderAll();feedback(saved?'Fictional application status saved to the test sandbox. No email sent.':'Demo application decision changed for this session only. No email sent.');}catch(e){btn.disabled=false;feedback('Save was denied or unavailable. No change was applied.');}})}
-$('#prospects-body').addEventListener('click',e=>{const b=e.target.closest('[data-open-prospect]');if(b)prospectDetails(b.dataset.openProspect)});$('#applications-body').addEventListener('click',e=>{const b=e.target.closest('[data-open-application]');if(b)applicationDetails(b.dataset.openApplication)});$('#workspace-tasks').addEventListener('change',async e=>{const id=e.target?.dataset?.task;if(!id)return;const t=tasks.find(x=>x.id===id);if(!t)return;const next=e.target.checked;e.target.disabled=true;try{const saved=await persistChange('tasks',t.id,{done:next});t.done=next;renderAll();feedback(saved?'Fictional follow-up saved to Firestore test sandbox.':'Demo follow-up changed in this session only.');}catch(error){renderTasks();feedback('Save was denied or unavailable. Follow-up remains unchanged.');}});$('#workspace-detail-close').addEventListener('click',closeDrawer);$('#workspace-detail-backdrop').addEventListener('click',closeDrawer);document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#workspace-detail').hidden)closeDrawer()});
-['prospect-search','prospect-source','prospect-status'].forEach(id=>$('#'+id).addEventListener('input',renderProspects));['application-search','application-status','application-grade'].forEach(id=>$('#'+id).addEventListener('input',renderApplications));['task-search','task-priority','task-view'].forEach(id=>$('#'+id).addEventListener('input',renderTasks));['schools-search','schools-view'].forEach(id=>$('#'+id).addEventListener('input',renderSchools));
-(async()=>{try{const response=await fetch('schools.json');if(!response.ok)throw new Error('School directory unavailable');const raw=await response.json();schoolDirectory=Array.isArray(raw)?raw:Array.isArray(raw.schools)?raw.schools:[];}catch(e){schoolDirectory=[];$('#schools-count').textContent='School directory unavailable. Serve these files from a web server.';}renderSchools()})();
-window.BRYCWorkspace={
- seeds(){return {prospects:structuredClone(prospectSeed),applications:structuredClone(applicationSeed),tasks:structuredClone(taskSeed)};},
- load(data){prospects=structuredClone(data.prospects);applications=structuredClone(data.applications);tasks=structuredClone(data.tasks);renderAll();},
- reset(){prospects=structuredClone(prospectSeed);applications=structuredClone(applicationSeed);tasks=structuredClone(taskSeed);renderAll();},
- feedback
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+let data = null, api = null, drawerReturn = null, current = null;
+
+const PAGES = {
+  overview: ['Recruitment overview', 'Where every student stands, and what needs attention.'],
+  students: ['Students', 'Everyone in MASTER, from first referral to Fellow.'],
+  applications: ['Applications', 'Review applications, update their status, and record decisions.'],
+  followups: ['Follow-ups', 'Next steps for students and schools.'],
+  schools: ['School partnerships', 'Contacts, visits, and follow-ups for every school.']
 };
-renderAll();
+
+/* ---------- helpers ---------- */
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fmt = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : ''; };
+const nameOf = s => [s.first, s.last].filter(Boolean).join(' ') || s.id;
+const find = (q, ...fields) => !q || fields.join(' ').toLowerCase().includes(q.toLowerCase().trim());
+const today = () => new Date().toLocaleDateString('en-CA');
+const safeUrl = u => /^https:\/\/[^\s"'<>]+$/.test(String(u || '')) ? u : '';
+function badge(text, kind = '') { return text ? `<span class="ws-badge ${kind}">${esc(text)}</span>` : ''; }
+function statusKind(s) { return /Admitted|Matriculating|RAM Complete|Active/.test(s) ? 'green' : /Denied|Declined|Rescinded|Inactive/.test(s) ? 'gray' : /Applicant|Decision ready|Prospect\b/.test(s) ? 'pink' : ''; }
+function feedback(text, error) { const f = $('#workspace-feedback'); f.textContent = text || ''; f.classList.toggle('error', !!error); }
+function options(select, values, keepFirst = 1) {
+  const keep = [...select.options].slice(0, keepFirst), was = select.value;
+  select.replaceChildren(...keep, ...values.map(v => new Option(v, v)));
+  if ([...select.options].some(o => o.value === was)) select.value = was;
+}
+
+/* ---------- navigation ---------- */
+
+function navigate(page) {
+  if (!PAGES[page]) return;
+  $$('[data-staff-tab]').forEach(b => { b.classList.toggle('chosen', b.dataset.staffTab === page); b.setAttribute('aria-current', b.dataset.staffTab === page ? 'page' : 'false'); });
+  $$('.staff-tab').forEach(t => t.classList.toggle('active', t.id === 'staff-' + page));
+  $('#staff-heading').textContent = PAGES[page][0]; $('#staff-description').textContent = PAGES[page][1];
+  feedback(''); window.scrollTo({top: 0, behavior: 'instant'});
+}
+$$('[data-staff-tab]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.staffTab)));
+$$('[data-jump]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.jump)));
+
+/* ---------- loading ---------- */
+
+function load(next, apiFn) {
+  data = next; if (apiFn) api = apiFn;
+  const me = data.me || {};
+  $('#ws-me-name').textContent = me.name || '';
+  $('#ws-me-role').textContent = me.role ? `${me.role}${me.role === 'Admin' ? ' · can set and release decisions' : ''}` : '';
+  $('#ws-loaded').textContent = 'Loaded ' + new Date().toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+  const years = [...new Set(data.students.map(s => s.year).filter(Boolean))].sort();
+  const statuses = data.lists.ramStatus.concat([...new Set(data.students.map(s => s.ramStatus).filter(s => s && !data.lists.ramStatus.includes(s)))]);
+  options($('#student-status'), statuses); options($('#student-year'), years); options($('#application-year'), years);
+  options($('#application-status'), data.lists.applicationStatus);
+  options($('#schools-status'), data.lists.partnershipStatuses, 2);
+  renderAll();
+}
+
+function reset() {
+  data = null; current = null; closeDrawer();
+  ['#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#students-body', '#applications-body', '#workspace-tasks', '#schools-body']
+    .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
+}
+
+async function refresh(quiet) {
+  if (!api) return;
+  const b = $('#ws-refresh'); b.disabled = true;
+  try { load(await api('load')); if (!quiet) feedback('Up to date with RAM HQ.'); }
+  catch (e) { feedback(e.message, true); }
+  b.disabled = false;
+}
+$('#ws-refresh').addEventListener('click', () => refresh());
+
+function renderAll() { if (!data) return; renderOverview(); renderStudents(); renderApplications(); renderFollowUps(); renderSchools(); }
+
+/* ---------- overview ---------- */
+
+function renderOverview() {
+  const o = data.overview;
+  const cards = [['Referrals', o.referrals, 'Students someone referred'], ['Inquiries', o.inquiries, 'Get more info forms'], ['Applications', o.applications, 'Submitted applications'],
+    ['Awaiting a decision', o.awaitingReview, 'Applied, no decision yet'], ['Decisions to release', o.toRelease, 'Decided, family not told yet'], ['Admitted', o.admitted, 'Offered a spot'],
+    ['Onboarding complete', o.onboarded, 'Accepted and onboarded'], ['Income verification', o.incomePending, 'Still waiting on families']];
+  $('#workspace-metrics').innerHTML = cards.map(([t, v, n]) => `<div class="workspace-metric"><span>${esc(t)}</span><strong>${Number(v) || 0}</strong><small>${esc(n)}</small></div>`).join('');
+  const total = Math.max(1, o.students);
+  $('#workspace-pipeline').innerHTML = o.pipeline.length ? o.pipeline.map(p => `<div class="ws-pipeline"><div><span>${esc(p.status)}</span><strong>${p.count}</strong></div><div class="ws-pipeline-track"><i style="width:${Math.round(p.count / total * 100)}%"></i></div></div>`).join('')
+    : '<p class="ws-empty-line">No students in MASTER yet.</p>';
+  $('#workspace-priority-list').innerHTML = followUpsSorted().slice(0, 6).map(followRow).join('') || '<p class="ws-empty-line">Nothing waiting. Nice work.</p>';
+  const recent = data.students.filter(s => s.lastActivity).sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : -1)).slice(0, 6);
+  $('#workspace-recent').innerHTML = recent.map(s => `<div class="ws-list-row"><div><strong>${esc(nameOf(s))}</strong><small>${esc([s.school, s.grade].filter(Boolean).join(' · '))} · ${esc(fmt(s.lastActivity))}</small></div><div class="ws-row-end">${badge(s.ramStatus, statusKind(s.ramStatus))}<button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></div></div>`).join('')
+    || '<p class="ws-empty-line">No activity yet.</p>';
+}
+
+/* ---------- students and applications ---------- */
+
+function renderStudents() {
+  const q = $('#student-search').value, status = $('#student-status').value, year = $('#student-year').value;
+  const rows = data.students.filter(s => find(q, nameOf(s), s.id, s.school, s.guardian) && (status === 'all' || s.ramStatus === status) && (year === 'all' || s.year === year))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  $('#students-body').innerHTML = rows.map(s => `<tr><td><strong>${esc(nameOf(s))}</strong><small>${esc(s.id)}${s.year ? ' · ' + esc(s.year) : ''}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(s.source)}</td><td>${badge(s.ramStatus, statusKind(s.ramStatus))}</td><td>${esc(s.nextAction === 'No Action' ? '' : s.nextAction)}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
+    || '<tr><td class="ws-no-results" colspan="6">No students match.</td></tr>';
+  $('#students-count').textContent = `${rows.length} of ${data.students.length} students`;
+}
+
+function renderApplications() {
+  const q = $('#application-search').value, status = $('#application-status').value, dec = $('#application-decision').value, year = $('#application-year').value;
+  const all = data.students.filter(s => s.applied);
+  const rows = all.filter(s => find(q, nameOf(s), s.id, s.school) && (status === 'all' || s.appStatus === status) && (year === 'all' || s.year === year)
+    && (dec === 'all' || (dec === 'none' && !s.decision) || (dec === 'unreleased' && s.decision && !s.released)))
+    .sort((a, b) => (a.applied < b.applied ? 1 : -1));
+  $('#applications-body').innerHTML = rows.map(s => `<tr><td><strong>${esc(nameOf(s))}</strong><small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(fmt(s.applied))}</td><td>${badge(s.appStatus || 'Not set')}</td><td>${s.decision ? badge(s.decision, statusKind(s.decision)) + `<small>${s.released ? 'Released' : 'Not released'}</small>` : '<small>No decision yet</small>'}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Review →</button></td></tr>`).join('')
+    || '<tr><td class="ws-no-results" colspan="6">No applications match.</td></tr>';
+  $('#applications-count').textContent = `${rows.length} of ${all.length} applications`;
+}
+
+/* ---------- follow-ups ---------- */
+
+function followUpsSorted() {
+  return data.followUps.slice().sort((a, b) => {
+    const da = a.kind === 'school' ? a.due : a.since, db = b.kind === 'school' ? b.due : b.since;
+    return (da || '9') < (db || '9') ? -1 : 1;
+  });
+}
+
+function followRow(f) {
+  if (f.kind === 'school') {
+    const late = f.due && f.due.slice(0, 10) < today();
+    return `<div class="ws-list-row"><div><strong>${esc(f.action)}</strong><small>${esc(f.school)}${f.contact ? ' · ' + esc(f.contact) : ''} · due ${esc(fmt(f.due))}</small></div><div class="ws-row-end">${late ? badge('Overdue', 'pink') : badge('School')}<button class="workspace-row-button" data-open-school="${esc(f.school)}" type="button">Open →</button></div></div>`;
+  }
+  return `<div class="ws-list-row"><div><strong>${esc(f.action)}</strong><small>${esc(f.name)} · ${esc(f.status)}${f.since ? ' · since ' + esc(fmt(f.since)) : ''}</small></div><div class="ws-row-end">${f.custom ? badge('Typed by staff') : ''}<button class="workspace-row-button" data-open-student="${esc(f.id)}" type="button">Open →</button></div></div>`;
+}
+
+function renderFollowUps() {
+  const q = $('#task-search').value, kind = $('#task-kind').value;
+  const rows = followUpsSorted().filter(f => (kind === 'all' || f.kind === kind) && find(q, f.action, f.name, f.school, f.contact, f.status));
+  $('#workspace-tasks').innerHTML = rows.map(f => {
+    const who = f.kind === 'school' ? `${esc(f.school)}${f.contact ? ' · ' + esc(f.contact) : ''} · due ${esc(fmt(f.due))}` : `${esc(f.name)} · ${esc(f.status)}${f.since ? ' · since ' + esc(fmt(f.since)) : ''}`;
+    const done = f.kind === 'school' ? `<button class="btn btn-secondary ws-small" data-done-school="${f.row}" data-school="${esc(f.school)}" type="button">Done</button>`
+      : f.custom ? `<button class="btn btn-secondary ws-small" data-done-student="${esc(f.id)}" type="button">Done</button>` : '';
+    const open = f.kind === 'school' ? `data-open-school="${esc(f.school)}"` : `data-open-student="${esc(f.id)}"`;
+    return `<div class="ws-task"><div><strong>${esc(f.action)}</strong><small>${who}</small></div>${done}<button class="workspace-row-button" ${open} type="button">Open →</button></div>`;
+  }).join('') || '<div class="workspace-empty"><h3>No follow-ups</h3><p>Nothing is waiting right now.</p></div>';
+  $('#tasks-count').textContent = `${rows.length} follow-up${rows.length === 1 ? '' : 's'}`;
+}
+
+async function completeFollowUp(button, payload) {
+  button.disabled = true;
+  try { load(await api('completeFollowUp', payload)); feedback('Marked done.'); }
+  catch (e) { feedback(e.message, true); button.disabled = false; }
+}
+
+/* ---------- schools ---------- */
+
+function renderSchools() {
+  const q = $('#schools-search').value, status = $('#schools-status').value, view = $('#schools-view').value;
+  const rows = data.schools.filter(s => find(q, s.name, s.district, s.parish, s.primaryContact, s.lead) && (status === 'all' || s.status === status)
+    && (view === 'all' || (view === 'followup' && s.nextFollowUp) || (view === 'nocontact' && !s.contacts)));
+  $('#schools-body').innerHTML = rows.map(s => `<tr><td><strong>${esc(s.name)}</strong><small>${esc(s.id)}</small></td><td>${esc(s.district)}<small>${esc(s.parish)}</small></td><td>${badge(s.status || 'Not set', statusKind(s.status))}</td><td>${esc(s.primaryContact) || '<small>None yet</small>'}</td><td>${esc(fmt(s.lastTouchpoint))}</td><td>${esc(fmt(s.nextFollowUp))}</td><td><button class="workspace-row-button" data-open-school="${esc(s.name)}" type="button">Open →</button></td></tr>`).join('')
+    || '<tr><td class="ws-no-results" colspan="7">No schools match.</td></tr>';
+  $('#schools-count').textContent = `${rows.length} of ${data.schools.length} schools`;
+}
+
+/* ---------- detail drawer ---------- */
+
+function openDrawer(kind, html) {
+  if ($('#workspace-detail').hidden) drawerReturn = document.activeElement;
+  $('#workspace-detail-kind').textContent = kind;
+  $('#workspace-detail-content').innerHTML = html;
+  $('#workspace-detail-backdrop').hidden = false; $('#workspace-detail').hidden = false;
+  document.body.classList.add('ws-drawer-open');
+  $('#workspace-detail-close').focus();
+}
+function closeDrawer() {
+  document.body.classList.remove('ws-drawer-open');
+  const d = $('#workspace-detail'); if (!d || d.hidden) return;
+  d.hidden = true; $('#workspace-detail-backdrop').hidden = true; $('#workspace-detail-content').replaceChildren();
+  current = null; drawerReturn?.focus?.();
+}
+$('#workspace-detail-close').addEventListener('click', closeDrawer);
+$('#workspace-detail-backdrop').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#workspace-detail').hidden) closeDrawer(); });
+
+const dl = rows => `<dl class="ws-detail-list">${rows.filter(r => r[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
+const contactLinks = (email, phone) => [email && `<a href="mailto:${esc(email)}">${esc(email)}</a>`, phone && `<a href="tel:${esc(String(phone).replace(/[^\d+]/g, ''))}">${esc(phone)}</a>`].filter(Boolean).join('<br>');
+
+// Application columns shown elsewhere, or not useful to read.
+const SKIP_APP = ['Timestamp', 'BRYC ID', 'Household ID', 'Student Key', 'Program Year', 'Student First Name', 'Student Last Name', 'School', 'Grade in Program Year'];
+const LONG_APP = /Short Response|Need Circumstances|Self-Reported Grades/;
+
+async function openStudent(id) {
+  const summary = data.students.find(s => s.id === id);
+  current = {kind: 'student', id};
+  openDrawer('STUDENT', `<h2>${esc(summary ? nameOf(summary) : id)}</h2><p class="ws-detail-muted">Loading from RAM HQ…</p>`);
+  try {
+    const out = await api('student', {brycId: id});
+    if (current?.id === id) renderStudent(out.student);
+  } catch (e) { if (current?.id === id) $('#workspace-detail-content').innerHTML = `<h2>${esc(id)}</h2><p class="ws-detail-warning">${esc(e.message)}</p>`; }
+}
+
+function renderStudent(s) {
+  const r = s.record || {}, admin = data.me.role === 'Admin', lists = data.lists, a = s.application;
+  const select = (id, values, value, blank) => `<select id="${id}"><option value="">${esc(blank)}</option>${values.map(v => `<option ${v === value ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+  const appRows = a ? Object.entries(a).filter(([k]) => !SKIP_APP.includes(k)) : [];
+  const fileLink = v => { const u = safeUrl(String(v).replace(/^UPLOAD FAILED: ask family to resend\. /, '')); return u ? `<a href="${esc(u)}" rel="noopener" target="_blank">Open file ↗</a>${/^UPLOAD FAILED/.test(v) ? ' <span class="ws-badge pink">Upload failed</span>' : ''}` : esc(v); };
+
+  $('#workspace-detail-content').innerHTML = `
+    <h2>${esc(nameOf(s))}</h2>
+    <p class="ws-detail-muted">${esc([s.id, s.year && s.year + ' school year', s.grade, s.school].filter(Boolean).join(' · '))}</p>
+    <div class="ws-badges">${badge(s.ramStatus, statusKind(s.ramStatus))}${s.appStatus ? badge(s.appStatus) : ''}${s.decision ? badge(s.decision + (s.released ? ' · released' : ' · not released'), statusKind(s.decision)) : ''}</div>
+
+    <form class="ws-form" id="ws-student-form">
+      <h3>Update</h3>
+      <label class="ws-detail-field">Application status${select('ws-app-status', lists.applicationStatus, s.appStatus, 'Not set')}</label>
+      <label class="ws-detail-field">Next action<input id="ws-next-action" list="ws-actions" maxlength="200" value="${esc(s.nextAction === 'No Action' ? '' : s.nextAction)}" placeholder="Leave blank for the automatic next step"><datalist id="ws-actions">${lists.nextAction.map(v => `<option value="${esc(v)}">`).join('')}</datalist></label>
+      <label class="ws-detail-field">RAM notes<textarea id="ws-notes" maxlength="2000" rows="3">${esc(s.notes)}</textarea></label>
+      ${admin ? `<label class="ws-detail-field">Decision${select('ws-decision', lists.decision, s.decision, 'No decision yet')}</label>
+      <label class="ws-check"><input id="ws-released" type="checkbox" ${s.released ? 'checked' : ''}> Decision released to the family</label>
+      <p class="ws-detail-warning">Releasing a decision emails the family that it's ready in their portal. Admitted families also get their next steps.</p>`
+        : `<p class="ws-detail-muted">Decision: ${esc(s.decision || 'none yet')}${s.decision ? (s.released ? ' (released)' : ' (not released)') : ''}. Only RAM administrators can set or release decisions.</p>`}
+      <button class="btn btn-primary" id="ws-save" type="submit">Save changes</button>
+      <p class="ws-form-msg" id="ws-student-msg" role="status"></p>
+    </form>
+
+    <h3>Contact</h3>
+    ${dl([['Student', contactLinks(r['Student Email'], r['Student Phone'])], ['Parent/guardian', esc([s.guardian, r['Guardian Relationship'] && `(${r['Guardian Relationship']})`].filter(Boolean).join(' '))],
+      ['Guardian contact', contactLinks(r['Guardian Email'], r['Guardian Phone Number'])], ['Second guardian', esc([r['Guardian 2 Name'], r['Guardian 2 Relationship'] && `(${r['Guardian 2 Relationship']})`].filter(Boolean).join(' '))],
+      ['Second guardian contact', contactLinks(r['Guardian 2 Email'], r['Guardian 2 Phone'])], ['Home address', esc(r['Home Address'])], ['Home language', esc(r['Home Language'])]])}
+
+    <h3>Timeline</h3>
+    ${dl([['Recruitment source', esc(s.source)], ['Referred by', esc(r['Referred By'])], ['Referral', esc(fmt(s.referral))], ['Inquiry', esc(fmt(s.inquiry))], ['Applied', esc(fmt(s.applied))],
+      ['Decision date', esc(r['Decision Date'])], ['Onboarding', esc([s.onboarding, r['Onboarding Date']].filter(Boolean).join(' · '))],
+      ['Income verification', esc([s.incomeRequired === 'Yes' ? 'Required' : s.incomeRequired, s.incomeStatus].filter(Boolean).join(' · '))], ['Household income', esc(r['Household Income Range'])],
+      ['Household', esc(s.householdId)]])}
+
+    <h3>Application</h3>
+    ${a ? `<div class="ws-answers">${appRows.map(([k, v]) => LONG_APP.test(k) ? `<div class="ws-answer"><strong>${esc(k)}</strong><p>${esc(v)}</p></div>`
+      : `<div class="ws-answer ws-answer-short"><strong>${esc(k)}</strong><span>${/Academic Record|ACT Report/.test(k) ? fileLink(v) : esc(v)}</span></div>`).join('')}</div>`
+      : '<p class="ws-detail-muted">No application yet.</p>'}
+
+    <h3>Emails sent</h3>
+    ${s.emails.length ? `<ul class="ws-history">${s.emails.map(e => `<li><strong>${esc(e.subject)}</strong><small>${esc(fmt(e.sentAt))} · ${esc(e.result)}</small></li>`).join('')}</ul>` : '<p class="ws-detail-muted">None yet.</p>'}
+
+    <h3>Changes from the workspace</h3>
+    ${s.history.length ? `<ul class="ws-history">${s.history.map(h => `<li><strong>${esc(h.field)}: ${esc(h.from || 'blank')} → ${esc(h.to || 'blank')}</strong><small>${esc(h.staff)} · ${esc(fmt(h.time))}</small></li>`).join('')}</ul>` : '<p class="ws-detail-muted">None yet.</p>'}`;
+
+  $('#ws-student-form').addEventListener('submit', e => { e.preventDefault(); saveStudent(s); });
+}
+
+async function saveStudent(s) {
+  const msg = $('#ws-student-msg'), b = $('#ws-save');
+  const changes = {};
+  const status = $('#ws-app-status').value, next = $('#ws-next-action').value.trim(), notes = $('#ws-notes').value.trim();
+  if (status !== s.appStatus) changes['Application Status'] = status;
+  if (next !== (s.nextAction === 'No Action' ? '' : s.nextAction)) changes['Next Action'] = next;
+  if (notes !== s.notes) changes['RAM Notes'] = notes;
+  if (data.me.role === 'Admin') {
+    const decision = $('#ws-decision').value, released = $('#ws-released').checked;
+    if (decision !== s.decision) changes.Decision = decision;
+    if (released !== s.released) changes['Decision Released'] = released;
+    if (released && !s.released && !confirm(`Release ${decision || 'this'} decision to ${nameOf(s)}'s family? They'll get an email that it's ready in their portal.`)) return;
+  }
+  if (!Object.keys(changes).length) { msg.textContent = 'No changes to save.'; return; }
+  b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+  try {
+    const out = await api('updateStudent', {brycId: s.id, changes});
+    renderStudent(out.student);
+    $('#ws-student-msg').textContent = 'Saved.';
+    refresh(true);
+  } catch (e) { msg.textContent = e.message; b.disabled = false; }
+}
+
+async function openSchool(name) {
+  current = {kind: 'school', id: name};
+  openDrawer('SCHOOL', `<h2>${esc(name)}</h2><p class="ws-detail-muted">Loading from RAM HQ…</p>`);
+  try {
+    const out = await api('school', {school: name});
+    if (current?.id === name) renderSchool(out.school);
+  } catch (e) { if (current?.id === name) $('#workspace-detail-content').innerHTML = `<h2>${esc(name)}</h2><p class="ws-detail-warning">${esc(e.message)}</p>`; }
+}
+
+function renderSchool(s) {
+  const lists = data.lists, site = safeUrl(s.website);
+  const opts = (values, blank) => `${blank ? `<option value="">${esc(blank)}</option>` : ''}${values.map(v => `<option>${esc(v)}</option>`).join('')}`;
+  $('#workspace-detail-content').innerHTML = `
+    <h2>${esc(s.name)}</h2>
+    <p class="ws-detail-muted">${esc([s.id, s.district, s.parish].filter(Boolean).join(' · '))}</p>
+    <div class="ws-badges">${badge(s.status || 'Partnership not set', statusKind(s.status))}${s.route ? badge('BRYC route', 'green') : ''}</div>
+    ${dl([['Campus / day', esc([s.campus, s.day].filter(Boolean).join(' · '))], ['Staff lead', esc(s.lead)], ['Main phone', contactLinks('', s.phone)], ['Address', esc(s.address)],
+      ['Website', site ? `<a href="${esc(site)}" rel="noopener" target="_blank">${esc(site.replace(/^https:\/\/(www\.)?/, ''))} ↗</a>` : '']])}
+
+    <h3>Contacts</h3>
+    ${s.contacts.length ? `<ul class="ws-contacts">${s.contacts.map(c => `<li class="${c.status === 'Left the school' ? 'left' : ''}"><div><strong>${esc(c.first)} ${esc(c.last)}</strong>${c.primary ? badge('Primary', 'pink') : ''}${c.status === 'Left the school' ? badge('Left the school', 'gray') : ''}<small>${esc([c.title, c.method && 'prefers ' + c.method.toLowerCase()].filter(Boolean).join(' · '))}</small></div><div class="ws-contact-links">${contactLinks(c.email, c.phone)}</div>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : '<p class="ws-detail-muted">No contacts yet.</p>'}
+    <details class="ws-add"><summary>+ Add a contact</summary><form class="ws-form" id="ws-contact-form">
+      <div class="ws-form-grid"><label>First name<input name="First Name" maxlength="80" required></label><label>Last name<input name="Last Name" maxlength="80" required></label></div>
+      <label>Title<select name="Title">${opts(lists.contactTitles, 'Choose one')}</select></label>
+      <div class="ws-form-grid"><label>Email<input name="Email" type="email" maxlength="254"></label><label>Phone<input name="Phone" type="tel" maxlength="30"></label></div>
+      <label>Preferred contact method<select name="Preferred Contact Method">${opts(lists.contactMethods, 'Choose one')}</select></label>
+      <label class="ws-check"><input name="Primary Contact" type="checkbox"> Primary contact for this school</label>
+      <label>Notes<textarea name="Notes" rows="2" maxlength="1000"></textarea></label>
+      <button class="btn btn-primary" type="submit">Add contact</button><p class="ws-form-msg" role="status"></p></form></details>
+
+    <h3>Touchpoints</h3>
+    <details class="ws-add" ${s.touchpoints.length ? '' : 'open'}><summary>+ Log a touchpoint</summary><form class="ws-form" id="ws-touch-form">
+      <div class="ws-form-grid"><label>Date<input name="Date" type="date" value="${today()}" required></label><label>Type<select name="Type" required>${opts(lists.touchpointTypes, 'Choose one')}</select></label></div>
+      <label>Contact<input name="Contact" list="ws-contact-names" maxlength="120" placeholder="Who you spoke with"><datalist id="ws-contact-names">${s.contacts.map(c => `<option value="${esc(c.first + ' ' + c.last)}">`).join('')}</datalist></label>
+      <label>Summary<textarea name="Summary" rows="2" maxlength="1000" required></textarea></label>
+      <div class="ws-form-grid"><label>Next step<input name="Next Step" maxlength="200"></label><label>Follow-up date<input name="Follow-up Date" type="date"></label></div>
+      <button class="btn btn-primary" type="submit">Log touchpoint</button><p class="ws-form-msg" role="status"></p></form></details>
+    ${s.touchpoints.length ? `<ul class="ws-history">${s.touchpoints.map(t => `<li><strong>${esc(t.type)}${t.contact ? ' with ' + esc(t.contact) : ''}</strong><small>${esc(fmt(t.date))}${t.staff ? ' · ' + esc(t.staff) : ''}</small><p>${esc(t.summary)}</p>${t.nextStep || t.followUp ? `<small>Next: ${esc(t.nextStep || 'Follow up')}${t.followUp ? ' by ' + esc(fmt(t.followUp)) : ''}${t.done ? ' · done' : ''}</small>` : ''}</li>`).join('')}</ul>` : ''}`;
+
+  const send = (formId, action, key, extra = {}) => $(formId).addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target, msg = form.querySelector('.ws-form-msg'), b = form.querySelector('[type="submit"]');
+    const fields = Object.assign({School: s.name}, extra);
+    [...form.elements].forEach(el => { if (!el.name) return; fields[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim(); });
+    b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+    try { const out = await api(action, {[key]: fields}); renderSchool(out.school); feedback(action === 'addContact' ? 'Contact added.' : 'Touchpoint logged.'); refresh(true); }
+    catch (err) { msg.textContent = err.message; b.disabled = false; }
+  });
+  send('#ws-contact-form', 'addContact', 'contact');
+  send('#ws-touch-form', 'logTouchpoint', 'touchpoint');
+}
+
+/* ---------- events ---------- */
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school]');
+  if (!t || !t.closest('#staff')) return;
+  if (t.dataset.openStudent) openStudent(t.dataset.openStudent);
+  else if (t.dataset.openSchool) openSchool(t.dataset.openSchool);
+  else if (t.dataset.doneStudent) completeFollowUp(t, {kind: 'student', brycId: t.dataset.doneStudent});
+  else if (t.dataset.doneSchool) completeFollowUp(t, {kind: 'school', row: t.dataset.doneSchool, school: t.dataset.school});
+});
+[['#student-search', renderStudents], ['#student-status', renderStudents], ['#student-year', renderStudents],
+  ['#application-search', renderApplications], ['#application-status', renderApplications], ['#application-decision', renderApplications], ['#application-year', renderApplications],
+  ['#task-search', renderFollowUps], ['#task-kind', renderFollowUps], ['#schools-search', renderSchools], ['#schools-status', renderSchools], ['#schools-view', renderSchools]]
+  .forEach(([s, fn]) => $(s)?.addEventListener('input', () => data && fn()));
+
+window.BRYCWorkspace = {load, reset, feedback, navigate};
 })();
