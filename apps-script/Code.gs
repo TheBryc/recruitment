@@ -95,6 +95,9 @@ function doPost(e) {
 
     const payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
 
+    // Signed-in staff workspace requests (see Staff.gs).
+    if (payload.staffAction) return handleStaff(payload);
+
     // Signed-in family portal requests (see Portal.gs).
     if (payload.action) return handlePortal(payload);
 

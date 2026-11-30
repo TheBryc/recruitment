@@ -1,7 +1,14 @@
 // Mock Apps Script web app: runs Code.gs + Portal.gs from the test harness.
 import http from 'node:http';
-import {createEnv, HEADERS} from '../../apps-script/test/harness.mjs';
+import {createEnv, HEADERS, Sheet} from '../../apps-script/test/harness.mjs';
 const env = createEnv();
+// Staff workspace: two approved accounts and the school contact/touchpoint tabs.
+env.sheets.STAFF = new Sheet('STAFF', 80, ['Email', 'Name', 'Role', 'Active', 'Added']);
+env.sheets.STAFF.appendRow(['forrest@thebryc.org', 'Forrest Middlebrook', 'Admin', true, '']);
+env.sheets.STAFF.appendRow(['ana@thebryc.org', 'Ana Staff', 'Staff', true, '']);
+env.sheets.SCHOOL_CONTACTS = new Sheet('SCHOOL_CONTACTS', 81, ['Contact ID', 'School', 'First Name', 'Last Name', 'Title', 'Email', 'Phone', 'Preferred Contact Method', 'Primary Contact', 'Status', 'Notes', 'Added', 'Updated']);
+env.sheets.SCHOOL_TOUCHPOINTS = new Sheet('SCHOOL_TOUCHPOINTS', 82, ['Touchpoint ID', 'Date', 'School', 'Contact', 'Type', 'Staff', 'Summary', 'Next Step', 'Follow-up Date', 'Follow-up Done']);
+for (const s of [['Thrive Academy', 'Thrive Academy', 'East Baton Rouge', '', 'Yes'], ['Brusly High School', 'West Baton Rouge Parish School System', 'West Baton Rouge', '', 'No']]) env.sheets.SCHOOLS.appendRow(s);
 const send = (res, code, obj) => { res.writeHead(code, {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}); res.end(JSON.stringify(obj)); };
 http.createServer((req, res) => {
   let body = ''; req.on('data', c => body += c); req.on('end', () => {

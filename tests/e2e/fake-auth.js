@@ -34,4 +34,10 @@ export async function signInWithEmailAndPassword(a, email, password) {
 export async function sendEmailVerification(u, opts) { window.__fakeMails.push({type: 'verify', email: u.email, opts}); }
 export async function sendPasswordResetEmail(a, email) { window.__fakeMails.push({type: 'reset', email}); }
 export async function signOut(a) { set(a, null); }
-export function GoogleAuthProvider() {} export function signInWithPopup() { throw err('auth/popup-blocked'); }
+export function GoogleAuthProvider() { this.setCustomParameters = () => {}; }
+// Staff sign-in: window.__fakeGoogleEmail is the Google account picked in the pop-up.
+export async function signInWithPopup(a) {
+  const email = window.__fakeGoogleEmail; if (!email) throw err('auth/popup-closed-by-user');
+  const d = db(); if (!d[email]) { d[email] = {uid: 'uid-g-' + email.replace(/\W/g, ''), email, password: null, verified: true}; save(d); }
+  const u = makeUser(d[email]); set(a, u); return {user: u};
+}

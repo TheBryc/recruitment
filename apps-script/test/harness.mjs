@@ -98,7 +98,7 @@ export function createEnv() {
     MailApp: { getRemainingDailyQuota: () => 100, sendEmail: m => mails.push(m) }
   };
   vm.createContext(ctx);
-  for (const file of ['../Code.gs', '../Portal.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
+  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
   // Tests run on March 1, 2027 unless they set another day with PORTAL.clock.
   vm.runInContext("PORTAL.clock = '2027-03-01T12:00:00-06:00'", ctx);
   return {sheets, ctx, savedFiles, mails, props, trashed};

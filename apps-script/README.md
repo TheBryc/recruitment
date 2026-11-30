@@ -1,6 +1,6 @@
 # RAM HQ script
 
-`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms.
+`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the staff side of the site (see [RAM Workspace](#ram-workspace-staff)).
 
 ## What it does
 
@@ -18,7 +18,7 @@ The public forms can only add submissions. The portal returns data only to a sig
 ## Install or update (about 15 minutes)
 
 1. **Upload folder.** In BRYC's Google Drive, create a folder such as `PY28 Application Uploads`. Share it only with admissions staff. Open it and copy the ID from the address bar (the part after `/folders/`).
-2. **Paste the script.** Open PY28 RAM HQ, go to **Extensions → Apps Script**, replace everything in `Code.gs` with this file's contents, and click **Save**.
+2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has three files: `Code.gs`, `Portal.gs`, and `Staff.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal` or `Staff` (Apps Script adds the `.gs`).
 3. **Set the folder.** In Apps Script, open **Project Settings** (gear icon). Under **Script Properties**, add `UPLOAD_FOLDER_ID` with the folder ID from step 1.
 4. **Deploy.** Click **Deploy → New deployment**, choose **Web app**, and set:
    - Execute as: **Me (forrest@thebryc.org)**
@@ -66,7 +66,7 @@ To review, open INCOME_RAW and fill in the student's row:
 - **Verification Result** = Needs follow-up, plus a **Note to Family**. The family gets your note by email, and the form reopens in their portal. Their new upload is saved as a new row.
 **Family Notified** on INCOME_RAW records what was sent, so nothing is sent twice. These run the moment you edit (the same trigger as MASTER) and again with the 15-minute job.
 
-**Transportation opens after onboarding.** It starts from the onboarding answers (student, grade, school, parent/guardian contact), so families confirm those and then say whether their student will ride. Riders read the rules and the Authorization to Transport (dated for their program year, e.g. August 1, 2027 – July 31, 2028), agree, and sign. The **Transportation Route** column on the SCHOOLS tab (Yes/No) controls which schools show "BRYC runs a route from your school." Every school can request transportation; one without a route is logged as a request. TRANSPORTATION_RAW gets the answers plus **School Has Route** and **Authorization Period**, and MASTER's **Transportation** column shows "Riding from …", "Requested route from …", or "Not riding."
+**Transportation opens after onboarding.** It starts from the onboarding answers (student, grade, school, parent/guardian contact), so families confirm those and then say whether their student will ride. Riders read the rules and the Authorization to Transport (dated for their program year, e.g. August 1, 2027 – July 31, 2028), agree, and sign. The **Transportation Route (From PY27)** column on the SCHOOLS tab (Yes/No) controls which schools show "BRYC runs a route from your school." Every school can request transportation; one without a route is logged as a request. TRANSPORTATION_RAW gets the answers plus **School Has Route** and **Authorization Period**, and MASTER's **Transportation** column shows "Riding from …", "Requested route from …", or "Not riding."
 
 **Onboarding is six short steps** (Accept, Student, Home and school, Family, Health, Sign), like the application. School district and parish come from the **SCHOOLS** tab in RAM HQ (School, School District, School Parish). Add or fix a school there and the form uses it on the next load, no code change. A school that isn't on the tab asks the family for its district and parish.
 
@@ -114,6 +114,34 @@ Unsubmitted applications are kept until **July 31 of the school year they are fo
    Then run any function from the editor and approve every permission Google lists. Without `script.external_request`, every portal request fails with "Something went wrong on our end," and the execution log says *You do not have permission to call UrlFetchApp.fetch*.
 6. **Deploy a new version.** **Deploy → Manage deployments → pencil → Version: New version → Deploy.** Google will ask you to approve two new permissions: sending email as you, and connecting to an external service (that's the sign-in check). The URL stays the same.
 
+## RAM Workspace (staff)
+
+The RAM Workspace is the staff side of the site, at **Staff sign-in** in the footer (`#staff`). It reads and updates RAM HQ through `Staff.gs`.
+
+**Who can sign in.** Staff sign in with their `@thebryc.org` Google account. RAM HQ then checks the **STAFF** tab on every request:
+
+| Email | Name | Role | Active |
+| --- | --- | --- | --- |
+| forrest@thebryc.org | Forrest Middlebrook | Admin | ☑ |
+
+- **To add someone,** add a row with their `@thebryc.org` email, their name, and a role, then check **Active**. They can sign in right away.
+- **To remove access,** uncheck **Active**. They're turned away on their next click.
+- **Roles:** both Staff and Admin can update Application Status, Next Action, and RAM Notes, add school contacts, and log touchpoints. Only **Admins** can set a **Decision** and check **Decision Released**, because releasing a decision emails the family.
+
+Google sign-in alone shows no records. An account that isn't Active on the STAFF tab sees only the sign-in screen.
+
+**What's in it:**
+- **Overview:** live counts (referrals, inquiries, applications, awaiting a decision, decisions to release, admitted, onboarding complete, income verification), where students stand, top follow-ups, and recent activity.
+- **Students:** everyone in MASTER, searchable by name, BRYC ID, school, or parent/guardian. Filter by status and school year.
+- **Applications:** submitted applications, filterable by status, decision (including "decided, not released"), and school year.
+- **Opening a student** shows contact information, their timeline, the full application (short responses and a link to their report card), the emails sent to the family, and every change made from the workspace.
+- **Follow-ups:** each student's Next Action, plus school follow-ups from SCHOOL_TOUCHPOINTS. Automatic next actions (like Review Application) clear on their own when the student's status changes. A next action someone typed, and a school follow-up, can be marked **Done**.
+- **Schools:** every school on the SCHOOLS tab, with its contacts and touchpoints. Staff can add a contact (one primary per school; IDs CON-0001 and up) and log a touchpoint with an optional next step and follow-up date (IDs TP-0001 and up). These are written to SCHOOL_CONTACTS and SCHOOL_TOUCHPOINTS, so the SCHOOLS summary columns update on their own.
+
+**Changes work like editing MASTER by hand.** Setting a decision fills in Decision Date. Current RAM Status and Next Action recalculate, and the same family emails go out. For example, releasing a decision sends "A decision is ready." Every change is logged on the **STAFF_LOG** tab (time, who, record, field, old and new value), which is created the first time it's needed. A student's log also shows in their record.
+
+**One-time setup:** in the Firebase console, **Authentication → Sign-in method**, make sure **Google** is turned on, and keep `thebryc.github.io` under **Authorized domains**. The workspace no longer uses Firestore, so the old `staffAccess` approvals and the test sandbox are retired.
+
 ## Application dates
 
 Each school year opens and closes on its own dates, set in `PORTAL.applicationWindows` near the top of `Portal.gs`:
@@ -142,7 +170,7 @@ When an interest form is processed (within 15 minutes), the family gets a "Thank
 
 ## Tests
 
-`test/code.test.mjs`, `test/portal.test.mjs`, and `test/student.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers:
+`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, and `test/staff.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers:
 
 ```
 cd apps-script/test && node --test

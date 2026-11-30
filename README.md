@@ -1,27 +1,16 @@
-# BRYC Admissions — Version 19 (fictional-data persistence test)
+# BRYC Admissions
 
-This ZIP includes the public Version 15 application, approved Version 18 fictional RAM workspace, working Google authentication and authorization, and a new **opt-in Firestore sandbox**. The public application still collects nothing.
+The BRYC admissions site at [thebryc.github.io/recruitment](https://thebryc.github.io/recruitment/):
 
-## Strict boundaries
-- Do not upload real students, documents, guardian information, or confidential data.
-- `firestore.rules` remains the original deny-all illustrative file from earlier versions. **It does NOT reflect current live rules. Never publish it.**
-- `firestore.ram-sandbox.STAGED.rules` is a proposed *full replacement* preserving staffAccess and denying all real data. It is not deployed and must be audited and tested before publishing.
-- Only a verified `@thebryc.org` user with a matching, active, UID-bound `ram_admin` record can read and write their own sandbox.
-- Seed fixture insertion requires an explicit click. Other staff cannot access the sandbox. No public database submissions are enabled.
-- The sandbox is account-scoped, not a shared production admissions database. It is not suitable for actual student records.
+- **Public site** (`index.html`, `styles.css`, `script.js`): home page, FAQs, Get more info, Refer a student, and the application.
+- **Family portal** (`portal.js`): household accounts, applications (started by a parent/guardian or by a student), status, decisions, and follow-up forms.
+- **RAM Workspace** (`firebase-integration.js`, `ram-workspace.js`, at `#staff`): the staff view of RAM HQ. It covers students, applications, decisions, follow-ups, and school partnerships.
 
-## Intended sequence
-1. Update the GitHub development branch with extracted contents (do not upload real data or any keys).
-2. Confirm public site and existing staff login still work. With existing deployed rules, the RAM dashboard will continue in session-only mode.
-3. Use `SECURITY_TEST_PLAN.md` to audit the staged rules and test Firestore permissions; do NOT publish before passing all tests.
-4. After independently testing and publishing the approved replacement policy, reload staff workspace, click **Initialize fictional test records**, change one sample decision and reload to verify persistence.
+Everything is stored in **PY28 RAM HQ** (a Google Sheet) through its Apps Script web app. The scripts, and how to install and update them, are in [`apps-script/`](apps-script/README.md). `portal-config.js` holds the web app URL.
 
-No Cloud Functions, Storage, Blaze billing, or service account is used. Firebase Spark quotas and availability limits still apply.
+Sign-in uses Firebase Authentication: email and password for families, and Google (`@thebryc.org`) for staff. Staff access is managed on the STAFF tab in RAM HQ. Firestore is no longer used. `firestore*.rules`, `SECURITY_TEST_PLAN.md`, and `tests/rules.test.mjs` are left from the earlier demo workspace and aren't used by the site.
 
-## Automated rules tests
-`tests/rules.test.mjs` covers every case in `SECURITY_TEST_PLAN.md` (plus the full Initialize batch) against the Firestore emulator. Requires Node and Java.
+## Tests
 
-```
-cd tests && npm install && npm test
-```
-All 21 tests must pass before deploying `firestore.ram-sandbox.STAGED.rules`. `firebase.json` at the root only configures the emulator for these tests.
+- Apps Script: `cd apps-script/test && node --test`
+- Browser: see [`tests/e2e/README.md`](tests/e2e/README.md)
