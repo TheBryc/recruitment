@@ -50,7 +50,7 @@ test('only approved, active @thebryc.org accounts get in', () => {
   assert.match(staff('forrest@thebryc.org', false)('load').error, /@thebryc\.org/, 'an unverified account');
   assert.match(staff('new@thebryc.org')('load').error, /not been approved.*STAFF tab/);
   assert.match(staff('old@thebryc.org')('load').error, /not been approved/, 'inactive');
-  assert.equal(ana('load').me.role, 'Staff');
+  assert.equal(ana('load').me.role, 'Team', 'the role "Staff" shows as Team');
   assert.equal(admin('load').me.role, 'Admin');
   assert.match(call({staffAction: 'load', idToken: 'junk'}).error, /sign in again/i);
 });
@@ -134,4 +134,61 @@ test('schools: add contacts (one primary), log touchpoints, and complete school 
   out = ana('completeFollowUp', {kind: 'school', row: follow.row, school: 'Thrive Academy'});
   assert.equal(out.followUps.some(f => f.kind === 'school'), false);
   assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(follow.row, 10), true);
+});
+
+test('the tab can be named TEAM, and the role Team', () => {
+  sheets.TEAM = new Sheet('TEAM', 94, ['Email', 'Name', 'Role', 'Active', 'Added']);
+  sheets.TEAM.appendRow(['forrest@thebryc.org', 'Forrest Middlebrook', 'Admin', true, '']);
+  sheets.TEAM.appendRow(['jo@thebryc.org', 'Jo Team', 'Team', true, '']);
+  assert.equal(staff('jo@thebryc.org')('load').me.role, 'Team');
+  assert.match(ana('load').error, /TEAM tab/, 'TEAM is used once it exists');
+});
+
+test('Admins set recruitment goals; the overview counts toward them', () => {
+  const id = applicant();
+  let goals = ana('load').goals;
+  assert.equal(goals.year, 'PY28', 'from the sheet name "PY28 RAM HQ"');
+  assert.deepEqual(goals.metrics.map(m => [m.label, m.count, m.goal]), [['Referrals', 0, null], ['Prospects', 0, null], ['Applications', 1, null], ['Fellows', 0, null]]);
+  assert.match(ana('saveGoals', {goals: {applications: 100}}).error, /Only RAM administrators/);
+  assert.match(admin('saveGoals', {goals: {applications: 'lots'}}).error, /whole number/);
+  assert.match(admin('saveGoals', {goals: {applications: '-5'}}).error, /whole number/);
+  const out = admin('saveGoals', {goals: {referrals: '300', prospects: '1,200', applications: 150, fellows: ''}});
+  assert.equal(out.ok, true, out.error);
+  assert.deepEqual(out.goals.metrics.map(m => m.goal), [300, 1200, 150, null]);
+  assert.equal(out.goals.updatedBy, 'Forrest Middlebrook');
+  assert.deepEqual(sheets.GOALS.rows[1].slice(0, 5), ['PY28', 300, 1200, 150, '']);
+  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Set goal').length, 3);
+  // Saving again updates the same row; one log line per change.
+  admin('saveGoals', {goals: {referrals: 300, prospects: 1200, applications: 175}});
+  assert.equal(sheets.GOALS.getLastRow(), 2);
+  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Set goal').length, 4);
+  // A student who finishes onboarding counts as a Fellow.
+  sheets.MASTER.set(2, HEADERS.MASTER.indexOf('Current RAM Status') + 1, 'RAM Complete');
+  assert.equal(ana('load').goals.metrics.find(m => m.key === 'fellows').count, 1);
+  assert.equal(ana('load').overview.fellows, 1);
+  assert.ok(id);
+});
+
+test('adding a school: validated, numbered, formulas copied, and in the list right away', () => {
+  // Like RAM HQ: summary columns are formulas on each school's row.
+  const H = sheets.SCHOOLS.rows[0], col = h => H.indexOf(h) + 1;
+  sheets.SCHOOLS.formulas[`3,${col('# Contacts')}`] = '=IF($A3="","",COUNTIFS(SCHOOL_CONTACTS!$B$2:$B,$A3))';
+  assert.match(ana('addSchool', {school: {School: ''}}).error, /school name/);
+  assert.match(ana('addSchool', {school: {School: 'thrive academy'}}).error, /Thrive Academy is already on the list/);
+  assert.match(ana('addSchool', {school: {School: 'New School', 'Partnership Status': 'Friendly'}}).error, /partnership status/);
+  assert.match(ana('addSchool', {school: {School: 'New School', Website: 'not a site'}}).error, /website/);
+  const out = ana('addSchool', {school: {School: '  Central   Middle School ', 'School District': 'Central Community School System', 'School Parish': 'East Baton Rouge',
+    'Partnership Status': 'Prospect', 'BRYC Campus': 'Downtown', 'Program Day': 'Tuesday', 'Main Phone': '(225) 555-0100',
+    Website: 'centralmiddle.org', 'Transportation Route': 'No', Notes: 'Met the counselor at a fair.'}});
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.added, 'Central Middle School');
+  const s = out.schools.find(x => x.name === 'Central Middle School');
+  assert.equal(s.id, 'SCH-090', 'next after SCH-089');
+  assert.equal(s.website, 'https://centralmiddle.org');
+  assert.equal(s.status, 'Prospect'); assert.equal(s.campus, 'Downtown'); assert.equal(s.route, false);
+  assert.equal(sheets.SCHOOLS.cell(4, col('Transportation Route (From PY27)')), 'No');
+  assert.equal(sheets.SCHOOLS.formulas[`4,${col('# Contacts')}`], '=IF($A4="","",COUNTIFS(SCHOOL_CONTACTS!$B$2:$B,$A4))', 'formula copied to the new row');
+  assert.equal(sheets.STAFF_LOG.rows.at(-1)[2], 'Add school');
+  // The new school takes contacts like any other.
+  assert.equal(ana('addContact', {contact: {School: 'Central Middle School', 'First Name': 'Lee', 'Last Name': 'Park', Email: 'lee@central.org'}}).ok, true);
 });

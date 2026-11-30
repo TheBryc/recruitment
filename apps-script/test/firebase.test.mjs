@@ -188,6 +188,25 @@ test('school contacts and touchpoints update the copy', () => {
   assert.equal(doc('workspace/schools')['Thrive Academy'].touchpoints[0].summary, 'Sent the flyer');
 });
 
+test('the application\'s school list and the goals are in the copy, and follow tab edits', () => {
+  sheets.SCHOOLS = new Sheet('SCHOOLS', 91, ['School', 'School District', 'School Parish', 'Notes', 'Transportation Route (From PY27)', 'School ID', 'Partnership Status']);
+  sheets.SCHOOLS.appendRow(['Thrive Academy', '', '', '', 'Yes', 'SCH-087', 'Active']);
+  sheets.SCHOOLS.appendRow(['baker High School', '', '', '', 'No', 'SCH-002', '']);
+  ctx.syncEverything(ctx.SpreadsheetApp.getActiveSpreadsheet());
+  assert.deepEqual([...doc('public/schools')], ['baker High School', 'Thrive Academy'], 'sorted, ignoring case');
+  admin('addSchool', {school: {School: 'Central Middle School'}});
+  assert.ok(doc('public/schools').includes('Central Middle School'), 'a school added in the workspace');
+  sheets.SCHOOLS.appendRow(['Typed In School', '', '', '', '', 'SCH-099', '']);
+  ctx.onMasterChange(edit(sheets.SCHOOLS, 5, 1));
+  assert.ok(doc('public/schools').includes('Typed In School'), 'a school typed into SCHOOLS');
+
+  admin('saveGoals', {goals: {applications: 150}});
+  assert.equal(doc('workspace/data').goals.metrics.find(m => m.key === 'applications').goal, 150);
+  sheets.GOALS.set(2, 4, 200);   // typed into the GOALS tab
+  ctx.onMasterChange(edit(sheets.GOALS, 2, 4));
+  assert.equal(doc('workspace/data').goals.metrics.find(m => m.key === 'applications').goal, 200);
+});
+
 test('students with their own account: their copy, then the parent/guardian\'s once they accept', () => {
   const riley = as('uid-riley', 'riley@student.org');
   const answers = {studentFirst: 'Riley', studentLast: 'Lane', academicYear: '2027-2028', comfort: 'Debate', growth: 'Time', support: 'A mentor',

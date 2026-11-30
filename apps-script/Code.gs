@@ -307,8 +307,8 @@ function onMasterChange(e) {
   const sheet = e.range.getSheet();
   if (e.range.getLastRow() < 2) return;
   if (sheet.getName() === PORTAL.tasks.income.sheet) return onIncomeReviewEdit(e, sheet);
-  // Staff access and school tabs feed the workspace's Firebase copy.
-  if ([STAFF.sheet, STAFF.contactsSheet, STAFF.touchpointsSheet, PORTAL.schoolsSheet].includes(sheet.getName())) {
+  // Team access, goals, and school tabs feed the workspace's Firebase copy.
+  if ([STAFF.sheet, STAFF.oldSheet, STAFF.goalsSheet, STAFF.contactsSheet, STAFF.touchpointsSheet, PORTAL.schoolsSheet].includes(sheet.getName())) {
     return syncWorkspace(SpreadsheetApp.getActiveSpreadsheet());
   }
   if (sheet.getName() !== CONFIG.masterSheet) return;

@@ -145,7 +145,7 @@ window.BRYCGuard = name => {
     if (PROTECTED.includes(name)) { pending = name; return 'account'; }
     return name;
   }
-  if (name === 'account') return 'portal';
+  if (name === 'account' || name === 'staff') return 'portal';
   if (name === 'apply' && !current) { if (!state) { pending = 'apply'; return 'portal'; } return chooseApplication() ? 'apply' : 'portal'; }
   if (name === 'task' && !taskCtx) return 'portal';
   return name;
@@ -1126,6 +1126,8 @@ function setNav() {
   const label = user ? 'My portal' : 'Sign in';
   $$('#nav-portal').forEach(n => { n.textContent = label; });
   $('#nav-signout').hidden = !user;
+  // Families and students signed into the portal never see the team sign-in.
+  const team = $('#footer-team'); if (team) team.hidden = !!user;
 }
 
 async function signOut() {
@@ -1140,6 +1142,7 @@ async function signOut() {
 async function onUser(u) {
   const firstTime = !ready, before = user;
   user = u; ready = true; setNav();
+  if (u && activeView() === 'staff') go('portal', true);
   if (!u) {
     state = null; current = null; taskCtx = null;
     if (PROTECTED.includes(activeView()) || (firstTime && pending)) go('account', firstTime);

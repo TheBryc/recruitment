@@ -1,6 +1,6 @@
 # RAM HQ script
 
-`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the staff side of the site (see [RAM Workspace](#ram-workspace-staff)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)).
+`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the team side of the site (see [RAM Workspace](#ram-workspace-team)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)).
 
 ## What it does
 
@@ -115,11 +115,11 @@ Unsubmitted applications are kept until **July 31 of the school year they are fo
    Then run any function from the editor and approve every permission Google lists. Without `script.external_request`, every portal request fails with "Something went wrong on our end," and the execution log says *You do not have permission to call UrlFetchApp.fetch*.
 6. **Deploy a new version.** **Deploy → Manage deployments → pencil → Version: New version → Deploy.** Google will ask you to approve two new permissions: sending email as you, and connecting to an external service (that's the sign-in check). The URL stays the same.
 
-## RAM Workspace (staff)
+## RAM Workspace (team)
 
-The RAM Workspace is the staff side of the site, at **Staff sign-in** in the footer (`#staff`). It reads and updates RAM HQ through `Staff.gs`.
+The RAM Workspace is the team side of the site, at **Team sign-in** in the footer (`#staff`). It reads and updates RAM HQ through `Staff.gs`. Families and students signed into their portal don't see the Team sign-in link.
 
-**Who can sign in.** Staff sign in with their `@thebryc.org` Google account. RAM HQ then checks the **STAFF** tab on every request:
+**Who can sign in.** The team signs in with their `@thebryc.org` Google account. RAM HQ then checks the **TEAM** tab on every request (the tab was called STAFF before; either name works):
 
 | Email | Name | Role | Active |
 | --- | --- | --- | --- |
@@ -127,17 +127,22 @@ The RAM Workspace is the staff side of the site, at **Staff sign-in** in the foo
 
 - **To add someone,** add a row with their `@thebryc.org` email, their name, and a role, then check **Active**. They can sign in right away.
 - **To remove access,** uncheck **Active**. They're turned away on their next click.
-- **Roles:** both Staff and Admin can update Application Status, Next Action, and RAM Notes, add school contacts, and log touchpoints. Only **Admins** can set a **Decision** and check **Decision Released**, because releasing a decision emails the family.
+- **Roles:** **Team** (or Staff, the earlier name) and **Admin** can update Application Status, Next Action, and RAM Notes, add schools and school contacts, and log touchpoints. Only **Admins** can set a **Decision**, check **Decision Released** (because releasing a decision emails the family), and set the recruitment goals.
 
-Google sign-in alone shows no records. An account that isn't Active on the STAFF tab sees only the sign-in screen.
+Google sign-in alone shows no records. An account that isn't Active on the TEAM tab sees only the sign-in screen.
 
-**What's in it:**
-- **Overview:** live counts (referrals, inquiries, applications, awaiting a decision, decisions to release, admitted, onboarding complete, income verification), where students stand, top follow-ups, and recent activity.
-- **Students:** everyone in MASTER, searchable by name, BRYC ID, school, or parent/guardian. Filter by status and school year.
-- **Applications:** submitted applications, filterable by status, decision (including "decided, not released"), and school year.
+**What's in it:** every student and school name opens that record.
+- **Recruitment Overview:**
+  - **Recruitment goals** for this RAM HQ's year (PY28 for "PY28 RAM HQ"): referrals, prospects (Get more info forms), applications, and Fellows (finished onboarding), each with a bar showing progress toward its goal. Admins click **Set goals** or **Edit goals**. Goals are saved on the **GOALS** tab (created the first time), and a blank goal is simply not tracked. Counts include everyone in this RAM HQ.
+  - Live counts, where students stand (click a status to see those students), top follow-ups, and recent activity.
+- **Prospects & Referrals:** students who were referred or filled out Get more info and haven't applied yet, with who referred them.
+- **Applications:** everyone who has applied, including students who later became Fellows. Filter by status, decision (including "decided, not released"), and school year.
+- **Fellows:** students who finished onboarding (Current RAM Status of Matriculating or RAM Complete), with their income verification status.
 - **Opening a student** shows contact information, their timeline, the full application (short responses and a link to their report card), the emails sent to the family, and every change made from the workspace.
 - **Follow-ups:** each student's Next Action, plus school follow-ups from SCHOOL_TOUCHPOINTS. Automatic next actions (like Review Application) clear on their own when the student's status changes. A next action someone typed, and a school follow-up, can be marked **Done**.
-- **Schools:** every school on the SCHOOLS tab, with its contacts and touchpoints. Staff can add a contact (one primary per school; IDs CON-0001 and up) and log a touchpoint with an optional next step and follow-up date (IDs TP-0001 and up). These are written to SCHOOL_CONTACTS and SCHOOL_TOUCHPOINTS, so the SCHOOLS summary columns update on their own.
+- **Schools:** every school on the SCHOOLS tab, with its contacts and touchpoints.
+  - **+ Add a school** adds a row to SCHOOLS with the next School ID and the same summary formulas as the other schools. The new school also appears in the school list families see on the forms, right away.
+  - Add a contact (one primary per school; IDs CON-0001 and up), or log a touchpoint with an optional next step and follow-up date (IDs TP-0001 and up). These are written to SCHOOL_CONTACTS and SCHOOL_TOUCHPOINTS, so the SCHOOLS summary columns update on their own.
 
 **Changes work like editing MASTER by hand.** Setting a decision fills in Decision Date. Current RAM Status and Next Action recalculate, and the same family emails go out. For example, releasing a decision sends "A decision is ready." Every change is logged on the **STAFF_LOG** tab (time, who, record, field, old and new value), which is created the first time it's needed. A student's log also shows in their record.
 
@@ -154,11 +159,11 @@ RAM HQ is still the record. Every save goes to RAM HQ first, and each page refre
 
 **How the copy stays current**
 - A family or staff change updates it the moment it's saved.
-- An edit typed into MASTER, STAFF, SCHOOLS, SCHOOL_CONTACTS, or SCHOOL_TOUCHPOINTS updates it right away (the same edit trigger that sends status emails).
+- An edit typed into MASTER, TEAM, GOALS, SCHOOLS, SCHOOL_CONTACTS, or SCHOOL_TOUCHPOINTS updates it right away (the same edit trigger that sends status emails).
 - The 15-minute background job checks everything and writes only what changed. Once a day it deletes copies of anything removed from RAM HQ.
 - If Firebase can't be reached, nothing breaks. Pages load straight from RAM HQ, just slower, and the next run catches up.
 
-**Who can read it** (`firestore.rules`): each family account can read only its own portal copy. The workspace copy is readable only by a confirmed `@thebryc.org` Google account that is Active on the STAFF tab. Removing someone from STAFF (or unchecking Active) removes their access to the copy too. No browser can write or delete anything; only this script can.
+**Who can read it** (`firestore.rules`): each family account can read only its own portal copy. The workspace copy is readable only by a confirmed `@thebryc.org` Google account that is Active on the TEAM tab. Removing someone from TEAM (or unchecking Active) removes their access to the copy too. The list of school names is public, so the forms can show it. No browser can write or delete anything; only this script can.
 
 **What's in it:** what the portal and workspace display. That includes household contact information, student records, and submitted applications (short responses and links to uploaded files, which still require Drive access to open). Draft answers and student invitations are not copied. Firestore encrypts stored data.
 

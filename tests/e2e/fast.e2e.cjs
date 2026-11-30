@@ -41,6 +41,8 @@ const accounts = {
     const ctx = await browser.newContext({viewport: {width: 1280, height: 900}});
     await ctx.route(/gstatic\.com\/firebasejs\/.*\/(firebase-[a-z-]+\.js)/, r => { const f = r.request().url().match(/(firebase-[a-z-]+\.js)/)[1];
       r.fulfill({contentType: 'text/javascript', headers: {'Access-Control-Allow-Origin': '*'}, body: fs.readFileSync(D + '/' + fakes[f])}); });
+    await ctx.route(/firestore\.googleapis\.com/, async r => { const res = await fetch('http://localhost:8791/rest' + decodeURIComponent(new URL(r.request().url()).pathname).split('/documents')[1]);
+      r.fulfill({status: res.status, contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: await res.text()}); });
     await ctx.route(/portal-config\.js/, r => r.fulfill({contentType: 'text/javascript', body: `window.BRYC_PORTAL={submitUrl:'${EXEC}'};`}));
     await ctx.route(/typekit|use\.typekit|googletagmanager|thebryc\.org\//, r => r.abort());
     await ctx.addInitScript(a => { if (!localStorage.getItem('fake-accounts')) localStorage.setItem('fake-accounts', a); }, JSON.stringify(accounts));
@@ -66,6 +68,10 @@ const accounts = {
   ok((await page.textContent('#student-list')).includes('Jordan') && (await page.textContent('#student-list')).includes('Avery'), 'both students listed');
   ok((await page.textContent('#student-list')).includes('Application received'), 'Jordan\'s status shows');
   ok(await page.evaluate(() => window.__firestoreReads.every(p => p === 'portal/uid-casey')), 'read only this account\'s copy: ' + await page.evaluate(() => window.__firestoreReads.join()));
+  // Signed-in families never see the team sign-in.
+  ok(await page.isHidden('#footer-team'), 'no Team sign-in link while a family is signed in');
+  await page.evaluate(() => { location.hash = '#staff'; }); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => document.querySelector('.view.active')?.id) === 'portal', 'and #staff sends them back to their portal');
   await page.screenshot({path: `${SHOTS}/f1-portal-from-copy.png`, fullPage: true});
   // Opening the draft right away waits for RAM HQ, then has every saved answer.
   const label = await page.evaluate(() => { const b = [...document.querySelectorAll('.student-card')].find(c => c.textContent.includes('Avery')).querySelector('button');
@@ -118,14 +124,14 @@ const accounts = {
   const staffFast = Date.now() - t0;
   ok(staffFast < SLOW - 1000, `workspace shows from the copy in ${staffFast} ms`);
   ok((await page.textContent('#ws-loaded')).includes('checking RAM HQ'), 'it says it is checking RAM HQ: ' + await page.textContent('#ws-loaded'));
-  ok((await page.textContent('#auth-status')).includes('Ana Staff · Staff'), 'who is signed in, from STAFF');
+  ok((await page.textContent('#auth-status')).includes('Ana Staff · Team'), 'who is signed in, from TEAM');
   await page.screenshot({path: `${SHOTS}/f2-workspace-from-copy.png`, fullPage: true});
   await page.waitForFunction(() => /^Loaded /.test(document.querySelector('#ws-loaded').textContent), null, {timeout: SLOW + 5000});
   ok(true, 'then "Loaded" once RAM HQ answers');
   // A student opens from the copy too.
-  await page.click('[data-staff-tab=students]');
+  await page.click('[data-staff-tab=applications]');
   t0 = Date.now();
-  await page.click('#students-body [data-open-student]');
+  await page.click('#applications-body [data-open-student]');
   await page.waitForSelector('#ws-student-form', {timeout: SLOW + 5000});
   const drawer = Date.now() - t0;
   ok(drawer < SLOW - 1000, `a student's record opens from the copy in ${drawer} ms`);
@@ -145,7 +151,7 @@ const accounts = {
   await page.evaluate(() => { window.__fakeGoogleEmail = 'new@thebryc.org'; });
   await page.click('#auth-login');
   await page.waitForFunction(() => /approved/.test(document.querySelector('#login-security-status').textContent), null, {timeout: SLOW + 5000}).catch(() => {});
-  ok((await page.textContent('#login-security-status')).includes('STAFF tab'), 'unapproved: RAM HQ\'s message');
+  ok((await page.textContent('#login-security-status')).includes('TEAM tab'), 'unapproved: RAM HQ\'s message');
   ok(!(await page.isVisible('#staff-protected')), 'and no workspace');
   ok(await page.evaluate(() => (window.__firestoreReads || []).every(p => p.startsWith('staffAccess/'))), 'only checked its own access');
   ok(!page.errors.length, 'no page errors: ' + page.errors.join(' | '));

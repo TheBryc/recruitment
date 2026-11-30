@@ -1,4 +1,4 @@
-// RAM Workspace: the staff view of RAM HQ. firebase-integration.js signs staff in
+// RAM Workspace: the team's view of RAM HQ. firebase-integration.js signs the team in
 // and passes in what RAM HQ returns, plus `api` for every later request
 // (see apps-script/Staff.gs). Everything families typed is escaped before it's shown.
 // Students and schools open from the Firebase copy first (`readCopy`), then
@@ -6,15 +6,18 @@
 (() => {
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null;
+let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null, editingGoals = false;
 
 const PAGES = {
-  overview: ['Recruitment overview', 'Where every student stands, and what needs attention.'],
-  students: ['Students', 'Everyone in MASTER, from first referral to Fellow.'],
-  applications: ['Applications', 'Review applications, update their status, and record decisions.'],
+  overview: ['Recruitment Overview', 'Progress toward this year\'s goals, where every student stands, and what needs attention.'],
+  prospects: ['Prospects & Referrals', 'Students who were referred or asked for more information, and haven\'t applied yet.'],
+  applications: ['Applications', 'Everyone who has applied. Review applications, update their status, and record decisions.'],
+  fellows: ['Fellows', 'Students who finished onboarding.'],
   followups: ['Follow-ups', 'Next steps for students and schools.'],
-  schools: ['School partnerships', 'Contacts, visits, and follow-ups for every school.']
+  schools: ['School Partnerships', 'Contacts, visits, and follow-ups for every school.']
 };
+const FELLOW_STATUSES = ['Matriculating', 'RAM Complete'];
+const GOAL_NOTES = {referrals: 'Students referred to BRYC', prospects: 'Get more info forms', applications: 'Submitted applications', fellows: 'Finished onboarding'};;
 
 /* ---------- helpers ---------- */
 
@@ -59,16 +62,16 @@ function load(next, apiFn, opts = {}) {
   $('#ws-me-role').textContent = me.role ? `${me.role}${me.role === 'Admin' ? ' · can set and release decisions' : ''}` : '';
   $('#ws-loaded').textContent = opts.copy ? `Copy from ${data.copiedAt ? clock(data.copiedAt) : 'Firebase'} · checking RAM HQ…` : 'Loaded ' + clock(new Date());
   const years = [...new Set(data.students.map(s => s.year).filter(Boolean))].sort();
-  const statuses = data.lists.ramStatus.concat([...new Set(data.students.map(s => s.ramStatus).filter(s => s && !data.lists.ramStatus.includes(s)))]);
-  options($('#student-status'), statuses); options($('#student-year'), years); options($('#application-year'), years);
+  options($('#fellow-year'), years); options($('#application-year'), years);
   options($('#application-status'), data.lists.applicationStatus);
+  options($('#application-decision'), data.lists.decision, 3);
   options($('#schools-status'), data.lists.partnershipStatuses, 2);
   renderAll();
 }
 
 function reset() {
-  data = null; current = null; readCopy = null; schoolCopy = null; closeDrawer();
-  ['#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#students-body', '#applications-body', '#workspace-tasks', '#schools-body']
+  data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; closeDrawer();
+  ['#ws-goals', '#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#prospects-body', '#applications-body', '#fellows-body', '#workspace-tasks', '#schools-body']
     .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
 }
 
@@ -81,45 +84,128 @@ async function refresh(quiet) {
 }
 $('#ws-refresh').addEventListener('click', () => refresh());
 
-function renderAll() { if (!data) return; renderOverview(); renderStudents(); renderApplications(); renderFollowUps(); renderSchools(); }
+function renderAll() { if (!data) return; renderGoals(); renderOverview(); renderProspects(); renderApplications(); renderFellows(); renderFollowUps(); renderSchools(); }
+
+// A name that opens the record. Every list and table uses these.
+const studentLink = s => `<button class="ws-name" data-open-student="${esc(s.id)}" type="button">${esc(nameOf(s))}</button>`;
+const schoolLink = name => `<button class="ws-name" data-open-school="${esc(name)}" type="button">${esc(name)}</button>`;
+
+/* ---------- recruitment goals ---------- */
+
+// One row per goal: name, a bar toward the goal, and the count. Admins set the
+// goals (saved on the GOALS tab in RAM HQ).
+function renderGoals() {
+  const g = data.goals, box = $('#ws-goals');
+  if (!g) { box.hidden = true; return; }
+  box.hidden = false;
+  if (editingGoals && $('#ws-goals-form')) return;   // don't wipe what they're typing
+  const admin = data.me?.role === 'Admin', anyGoal = g.metrics.some(m => m.goal);
+  const head = `<div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(g.year.toUpperCase())} RECRUITMENT GOALS</div><h3>Progress to goal</h3></div>${admin && !editingGoals
+    ? `<button class="workspace-text-button" id="ws-edit-goals" type="button">${anyGoal ? 'Edit goals' : 'Set goals'}</button>` : ''}</div>`;
+  if (editingGoals) {
+    box.innerHTML = head + `<form class="ws-goals-form" id="ws-goals-form"><div class="ws-goals-grid">${g.metrics.map(m => `<label>${esc(m.label)} goal<small>${esc(GOAL_NOTES[m.key] || '')}</small>
+      <input name="${esc(m.key)}" inputmode="numeric" maxlength="7" value="${m.goal ?? ''}" placeholder="No goal"></label>`).join('')}</div>
+      <div class="ws-goals-actions"><button class="btn btn-primary" type="submit">Save goals</button><button class="btn btn-secondary" id="ws-goals-cancel" type="button">Cancel</button><p class="ws-form-msg" role="status"></p></div></form>`;
+    $('#ws-goals-form').addEventListener('submit', saveGoals);
+    $('#ws-goals-form input').focus();
+    return;
+  }
+  const rows = g.metrics.map(m => {
+    const share = m.goal ? m.count / m.goal * 100 : 0, left = m.goal ? m.goal - m.count : null;
+    const pct = m.goal ? (m.count && share < 1 ? '<1' : String(Math.round(share))) : null, fill = Math.min(100, share);
+    const tip = !m.goal ? 'No goal set' : left > 0 ? `${left.toLocaleString()} to go` : left === 0 ? 'Goal met' : `Goal met, ${(-left).toLocaleString()} over`;
+    const said = m.goal ? `${m.label}: ${m.count} of ${m.goal}, ${pct} percent. ${tip}.` : `${m.label}: ${m.count}. No goal set.`;
+    return `<div class="ws-meter${m.goal ? '' : ' no-goal'}" role="img" tabindex="0" aria-label="${esc(said)}">
+      <div class="ws-meter-name"><strong>${esc(m.label)}${m.goal && left <= 0 ? '<span class="ws-goal-met"><span aria-hidden="true">✓</span> Goal met</span>' : ''}</strong><small>${esc(GOAL_NOTES[m.key] || '')}</small></div>
+      <div class="ws-meter-bar"><div class="ws-meter-track"><i style="width:${fill.toFixed(1)}%"></i></div><span class="ws-meter-tip" style="left:${Math.min(88, Math.max(12, fill)).toFixed(1)}%" aria-hidden="true">${esc(tip)}</span></div>
+      <div class="ws-meter-figure"><strong>${m.count.toLocaleString()}</strong><span>${m.goal ? `of ${m.goal.toLocaleString()} · ${pct}%` : 'No goal set'}</span></div></div>`;
+  }).join('');
+  const where = g.year === 'This year' ? 'RAM HQ' : g.year + ' RAM HQ';
+  const note = anyGoal ? `Counts everyone in ${where}. Goals set${g.updatedBy ? ' by ' + g.updatedBy : ''}${g.updated ? ' on ' + fmt(g.updated) : ''}.`
+    : admin ? 'No goals yet. Set them to track the year\'s progress.' : 'No goals yet. A RAM administrator can set them.';
+  box.innerHTML = head + `<div class="ws-meters">${rows}</div><p class="ws-goals-note">${esc(note)}</p>`;
+}
+
+async function saveGoals(e) {
+  e.preventDefault();
+  const form = e.target, msg = form.querySelector('.ws-form-msg'), b = form.querySelector('[type="submit"]');
+  const goals = {};
+  [...form.elements].forEach(el => { if (el.name) goals[el.name] = el.value.trim(); });
+  b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+  try { const out = await api('saveGoals', {goals}); editingGoals = false; load(out); feedback('Goals saved.'); }
+  catch (err) { msg.textContent = err.message; b.disabled = false; }
+}
 
 /* ---------- overview ---------- */
 
 function renderOverview() {
   const o = data.overview;
-  const cards = [['Referrals', o.referrals, 'Students someone referred'], ['Inquiries', o.inquiries, 'Get more info forms'], ['Applications', o.applications, 'Submitted applications'],
+  const cards = [['Referrals', o.referrals, 'Students someone referred'], ['Prospects', o.inquiries, 'Get more info forms'], ['Applications', o.applications, 'Submitted applications'],
     ['Awaiting a decision', o.awaitingReview, 'Applied, no decision yet'], ['Decisions to release', o.toRelease, 'Decided, family not told yet'], ['Admitted', o.admitted, 'Offered a spot'],
-    ['Onboarding complete', o.onboarded, 'Accepted and onboarded'], ['Income verification', o.incomePending, 'Still waiting on families']];
+    ['Fellows', o.fellows ?? o.onboarded, 'Finished onboarding'], ['Income verification', o.incomePending, 'Still waiting on families']];
   $('#workspace-metrics').innerHTML = cards.map(([t, v, n]) => `<div class="workspace-metric"><span>${esc(t)}</span><strong>${Number(v) || 0}</strong><small>${esc(n)}</small></div>`).join('');
   const total = Math.max(1, o.students);
-  $('#workspace-pipeline').innerHTML = o.pipeline.length ? o.pipeline.map(p => `<div class="ws-pipeline"><div><span>${esc(p.status)}</span><strong>${p.count}</strong></div><div class="ws-pipeline-track"><i style="width:${Math.round(p.count / total * 100)}%"></i></div></div>`).join('')
+  $('#workspace-pipeline').innerHTML = o.pipeline.length ? o.pipeline.map(p => `<button class="ws-pipeline" data-jump-status="${esc(p.status)}" type="button"><div><span>${esc(p.status)}</span><strong>${p.count}</strong></div><div class="ws-pipeline-track"><i style="width:${Math.round(p.count / total * 100)}%"></i></div></button>`).join('')
     : '<p class="ws-empty-line">No students in MASTER yet.</p>';
   $('#workspace-priority-list').innerHTML = followUpsSorted().slice(0, 6).map(followRow).join('') || '<p class="ws-empty-line">Nothing waiting. Nice work.</p>';
   const recent = data.students.filter(s => s.lastActivity).sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : -1)).slice(0, 6);
-  $('#workspace-recent').innerHTML = recent.map(s => `<div class="ws-list-row"><div><strong>${esc(nameOf(s))}</strong><small>${esc([s.school, s.grade].filter(Boolean).join(' · '))} · ${esc(fmt(s.lastActivity))}</small></div><div class="ws-row-end">${badge(s.ramStatus, statusKind(s.ramStatus))}<button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></div></div>`).join('')
+  $('#workspace-recent').innerHTML = recent.map(s => `<div class="ws-list-row"><div>${studentLink(s)}<small>${esc([s.school, s.grade].filter(Boolean).join(' · '))} · ${esc(fmt(s.lastActivity))}</small></div><div class="ws-row-end">${badge(s.ramStatus, statusKind(s.ramStatus))}<button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></div></div>`).join('')
     || '<p class="ws-empty-line">No activity yet.</p>';
 }
 
-/* ---------- students and applications ---------- */
+// A pipeline status opens the tab with those students.
+function jumpToStatus(status) {
+  if (['Referred', 'Prospect'].includes(status)) {
+    $('#prospect-search').value = ''; $('#prospect-kind').value = status; navigate('prospects'); renderProspects();
+  } else if (FELLOW_STATUSES.includes(status)) {
+    $('#fellow-search').value = ''; $('#fellow-year').value = 'all'; $('#fellow-status').value = status; navigate('fellows'); renderFellows();
+  } else {
+    const dec = $('#application-decision'), root = status.toLowerCase().slice(0, 6);
+    ['#application-search'].forEach(sel => { $(sel).value = ''; }); $('#application-status').value = 'all'; $('#application-year').value = 'all';
+    dec.value = status === 'Applicant' ? 'none' : ([...dec.options].find(o => o.value.toLowerCase().startsWith(root))?.value || 'all');
+    navigate('applications'); renderApplications();
+  }
+}
 
-function renderStudents() {
-  const q = $('#student-search').value, status = $('#student-status').value, year = $('#student-year').value;
-  const rows = data.students.filter(s => find(q, nameOf(s), s.id, s.school, s.guardian) && (status === 'all' || s.ramStatus === status) && (year === 'all' || s.year === year))
-    .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  $('#students-body').innerHTML = rows.map(s => `<tr><td><strong>${esc(nameOf(s))}</strong><small>${esc(s.id)}${s.year ? ' · ' + esc(s.year) : ''}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(s.source)}</td><td>${badge(s.ramStatus, statusKind(s.ramStatus))}</td><td>${esc(s.nextAction === 'No Action' ? '' : s.nextAction)}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
-    || '<tr><td class="ws-no-results" colspan="6">No students match.</td></tr>';
-  $('#students-count').textContent = `${rows.length} of ${data.students.length} students`;
+/* ---------- prospects, applications, and Fellows ---------- */
+
+function cameIn(s) {
+  const [who, role] = String(s.referredBy || '').split(', ');
+  return [s.referral && `Referred${who ? ' by ' + esc(who) + (role ? ` (${esc(role)})` : '') : ''}<small>${esc(fmt(s.referral))}</small>`,
+    s.inquiry && `Get more info<small>${esc(fmt(s.inquiry))}</small>`].filter(Boolean).join('') || esc(s.source);
+}
+
+function renderProspects() {
+  const q = $('#prospect-search').value, kind = $('#prospect-kind').value;
+  const all = data.students.filter(s => !s.applied);
+  const latest = s => [s.referral, s.inquiry].filter(Boolean).sort().pop() || '';
+  const rows = all.filter(s => find(q, nameOf(s), s.id, s.school, s.guardian, s.referredBy) && (kind === 'all' || s.ramStatus === kind))
+    .sort((a, b) => (latest(a) < latest(b) ? 1 : -1));
+  $('#prospects-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${cameIn(s)}</td><td>${badge(s.ramStatus || 'Not set', statusKind(s.ramStatus))}</td><td>${esc(s.nextAction === 'No Action' ? '' : s.nextAction)}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
+    || '<tr><td class="ws-no-results" colspan="6">No prospects or referrals match.</td></tr>';
+  $('#prospects-count').textContent = `${rows.length} of ${all.length} prospects and referrals`;
 }
 
 function renderApplications() {
   const q = $('#application-search').value, status = $('#application-status').value, dec = $('#application-decision').value, year = $('#application-year').value;
   const all = data.students.filter(s => s.applied);
   const rows = all.filter(s => find(q, nameOf(s), s.id, s.school) && (status === 'all' || s.appStatus === status) && (year === 'all' || s.year === year)
-    && (dec === 'all' || (dec === 'none' && !s.decision) || (dec === 'unreleased' && s.decision && !s.released)))
+    && (dec === 'all' || (dec === 'none' && !s.decision) || (dec === 'unreleased' && s.decision && !s.released) || s.decision === dec))
     .sort((a, b) => (a.applied < b.applied ? 1 : -1));
-  $('#applications-body').innerHTML = rows.map(s => `<tr><td><strong>${esc(nameOf(s))}</strong><small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(fmt(s.applied))}</td><td>${badge(s.appStatus || 'Not set')}</td><td>${s.decision ? badge(s.decision, statusKind(s.decision)) + `<small>${s.released ? 'Released' : 'Not released'}</small>` : '<small>No decision yet</small>'}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Review →</button></td></tr>`).join('')
+  $('#applications-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(fmt(s.applied))}</td><td>${badge(s.appStatus || 'Not set')}</td><td>${s.decision ? badge(s.decision, statusKind(s.decision)) + `<small>${s.released ? 'Released' : 'Not released'}</small>` : '<small>No decision yet</small>'}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Review →</button></td></tr>`).join('')
     || '<tr><td class="ws-no-results" colspan="6">No applications match.</td></tr>';
   $('#applications-count').textContent = `${rows.length} of ${all.length} applications`;
+}
+
+function renderFellows() {
+  const q = $('#fellow-search').value, status = $('#fellow-status').value, year = $('#fellow-year').value;
+  const all = data.students.filter(s => FELLOW_STATUSES.includes(s.ramStatus));
+  const rows = all.filter(s => find(q, nameOf(s), s.id, s.school, s.guardian) && (status === 'all' || s.ramStatus === status) && (year === 'all' || s.year === year))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const income = s => /^y/i.test(s.incomeRequired) ? esc(s.incomeStatus || 'Not started') : 'Not required';
+  $('#fellows-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(s.year)}</td><td>${esc(fmt(s.onboarded) || 'Complete')}</td><td>${income(s)}</td><td>${badge(s.ramStatus, statusKind(s.ramStatus))}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
+    || `<tr><td class="ws-no-results" colspan="7">${all.length ? 'No Fellows match.' : 'No Fellows yet. Students show here once they finish onboarding.'}</td></tr>`;
+  $('#fellows-count').textContent = `${rows.length} of ${all.length} Fellows`;
 }
 
 /* ---------- follow-ups ---------- */
@@ -131,23 +217,27 @@ function followUpsSorted() {
   });
 }
 
+// "Jordan Sample · Applicant · since Nov 30" with the name opening the record.
+function followWho(f) {
+  if (f.kind === 'school') return `${schoolLink(f.school)}${f.contact ? ' · ' + esc(f.contact) : ''} · due ${esc(fmt(f.due))}`;
+  return `${studentLink({id: f.id, first: f.name})} · ${esc(f.status)}${f.since ? ' · since ' + esc(fmt(f.since)) : ''}`;
+}
+
 function followRow(f) {
-  if (f.kind === 'school') {
-    const late = f.due && f.due.slice(0, 10) < today();
-    return `<div class="ws-list-row"><div><strong>${esc(f.action)}</strong><small>${esc(f.school)}${f.contact ? ' · ' + esc(f.contact) : ''} · due ${esc(fmt(f.due))}</small></div><div class="ws-row-end">${late ? badge('Overdue', 'pink') : badge('School')}<button class="workspace-row-button" data-open-school="${esc(f.school)}" type="button">Open →</button></div></div>`;
-  }
-  return `<div class="ws-list-row"><div><strong>${esc(f.action)}</strong><small>${esc(f.name)} · ${esc(f.status)}${f.since ? ' · since ' + esc(fmt(f.since)) : ''}</small></div><div class="ws-row-end">${f.custom ? badge('Typed by staff') : ''}<button class="workspace-row-button" data-open-student="${esc(f.id)}" type="button">Open →</button></div></div>`;
+  const late = f.kind === 'school' && f.due && f.due.slice(0, 10) < today();
+  const tag = f.kind === 'school' ? (late ? badge('Overdue', 'pink') : badge('School')) : f.custom ? badge('Typed by the team') : '';
+  const open = f.kind === 'school' ? `data-open-school="${esc(f.school)}"` : `data-open-student="${esc(f.id)}"`;
+  return `<div class="ws-list-row"><div><strong>${esc(f.action)}</strong><small class="ws-who">${followWho(f)}</small></div><div class="ws-row-end">${tag}<button class="workspace-row-button" ${open} type="button">Open →</button></div></div>`;
 }
 
 function renderFollowUps() {
   const q = $('#task-search').value, kind = $('#task-kind').value;
   const rows = followUpsSorted().filter(f => (kind === 'all' || f.kind === kind) && find(q, f.action, f.name, f.school, f.contact, f.status));
   $('#workspace-tasks').innerHTML = rows.map(f => {
-    const who = f.kind === 'school' ? `${esc(f.school)}${f.contact ? ' · ' + esc(f.contact) : ''} · due ${esc(fmt(f.due))}` : `${esc(f.name)} · ${esc(f.status)}${f.since ? ' · since ' + esc(fmt(f.since)) : ''}`;
     const done = f.kind === 'school' ? `<button class="btn btn-secondary ws-small" data-done-school="${f.row}" data-school="${esc(f.school)}" type="button">Done</button>`
       : f.custom ? `<button class="btn btn-secondary ws-small" data-done-student="${esc(f.id)}" type="button">Done</button>` : '';
     const open = f.kind === 'school' ? `data-open-school="${esc(f.school)}"` : `data-open-student="${esc(f.id)}"`;
-    return `<div class="ws-task"><div><strong>${esc(f.action)}</strong><small>${who}</small></div>${done}<button class="workspace-row-button" ${open} type="button">Open →</button></div>`;
+    return `<div class="ws-task"><div><strong>${esc(f.action)}</strong><small class="ws-who">${followWho(f)}</small></div>${done}<button class="workspace-row-button" ${open} type="button">Open →</button></div>`;
   }).join('') || '<div class="workspace-empty"><h3>No follow-ups</h3><p>Nothing is waiting right now.</p></div>';
   $('#tasks-count').textContent = `${rows.length} follow-up${rows.length === 1 ? '' : 's'}`;
 }
@@ -164,9 +254,43 @@ function renderSchools() {
   const q = $('#schools-search').value, status = $('#schools-status').value, view = $('#schools-view').value;
   const rows = data.schools.filter(s => find(q, s.name, s.district, s.parish, s.primaryContact, s.lead) && (status === 'all' || s.status === status)
     && (view === 'all' || (view === 'followup' && s.nextFollowUp) || (view === 'nocontact' && !s.contacts)));
-  $('#schools-body').innerHTML = rows.map(s => `<tr><td><strong>${esc(s.name)}</strong><small>${esc(s.id)}</small></td><td>${esc(s.district)}<small>${esc(s.parish)}</small></td><td>${badge(s.status || 'Not set', statusKind(s.status))}</td><td>${esc(s.primaryContact) || '<small>None yet</small>'}</td><td>${esc(fmt(s.lastTouchpoint))}</td><td>${esc(fmt(s.nextFollowUp))}</td><td><button class="workspace-row-button" data-open-school="${esc(s.name)}" type="button">Open →</button></td></tr>`).join('')
+  $('#schools-body').innerHTML = rows.map(s => `<tr><td>${schoolLink(s.name)}<small>${esc(s.id)}</small></td><td>${esc(s.district)}<small>${esc(s.parish)}</small></td><td>${badge(s.status || 'Not set', statusKind(s.status))}</td><td>${esc(s.primaryContact) || '<small>None yet</small>'}</td><td>${esc(fmt(s.lastTouchpoint))}</td><td>${esc(fmt(s.nextFollowUp))}</td><td><button class="workspace-row-button" data-open-school="${esc(s.name)}" type="button">Open →</button></td></tr>`).join('')
     || '<tr><td class="ws-no-results" colspan="7">No schools match.</td></tr>';
   $('#schools-count').textContent = `${rows.length} of ${data.schools.length} schools`;
+}
+
+// A new school goes on the SCHOOLS tab and the application's school list.
+function openAddSchool() {
+  current = {kind: 'new-school'};
+  const lists = data.lists, opts = (values, blank) => `<option value="">${esc(blank)}</option>${(values || []).map(v => `<option>${esc(v)}</option>`).join('')}`;
+  const unique = key => [...new Set(data.schools.map(s => s[key]).filter(Boolean))].sort().map(v => `<option value="${esc(v)}">`).join('');
+  openDrawer('NEW SCHOOL', `<h2>Add a school</h2><p class="ws-detail-muted">It's added to the SCHOOLS tab in RAM HQ and to the school list families see on the application.</p>
+    <form class="ws-form" id="ws-school-form" novalidate>
+      <label>School name<input name="School" maxlength="120" required autocomplete="off"></label>
+      <div class="ws-form-grid"><label>District<input name="School District" list="ws-districts" maxlength="120"></label><label>Parish<input name="School Parish" list="ws-parishes" maxlength="60"></label></div>
+      <datalist id="ws-districts">${unique('district')}</datalist><datalist id="ws-parishes">${unique('parish')}</datalist>
+      <div class="ws-form-grid"><label>Partnership status<select name="Partnership Status">${opts(lists.partnershipStatuses, 'Not set')}</select></label><label>BRYC transportation route<select name="Transportation Route"><option value="">Not sure</option><option>Yes</option><option>No</option></select></label></div>
+      <div class="ws-form-grid"><label>BRYC campus<select name="BRYC Campus">${opts(lists.campuses || ['Downtown', 'Airline'], 'Not set')}</select></label><label>Program day<select name="Program Day">${opts(lists.programDays || ['Monday', 'Tuesday', 'Wednesday', 'Thursday'], 'Not set')}</select></label></div>
+      <label>Team lead<input name="Staff Lead" maxlength="80"></label>
+      <div class="ws-form-grid"><label>Main phone<input name="Main Phone" type="tel" maxlength="30"></label><label>Website<input name="Website" maxlength="200" placeholder="school.org"></label></div>
+      <label>Address<input name="Address" maxlength="200"></label>
+      <label>Notes<textarea name="Notes" rows="2" maxlength="1000"></textarea></label>
+      <button class="btn btn-primary" type="submit">Add school</button><p class="ws-form-msg" role="status"></p></form>`);
+  const form = $('#ws-school-form');
+  form.elements.School.focus();
+  form.addEventListener('input', () => { form.querySelector('.ws-form-msg').textContent = ''; });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = form.querySelector('.ws-form-msg'), b = form.querySelector('[type="submit"]'), fields = {};
+    [...form.elements].forEach(el => { if (el.name) fields[el.name] = el.value.trim(); });
+    if (!fields.School) { msg.textContent = 'Please enter the school name.'; form.elements.School.focus(); return; }
+    b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+    try {
+      const out = await api('addSchool', {school: fields});
+      load(out); feedback(`${out.added} was added.`);
+      openSchool(out.added);
+    } catch (err) { msg.textContent = err.message; b.disabled = false; }
+  });
 }
 
 /* ---------- detail drawer ---------- */
@@ -320,7 +444,7 @@ function renderSchool(s) {
     <h2>${esc(s.name)}</h2>
     <p class="ws-detail-muted">${esc([s.id, s.district, s.parish].filter(Boolean).join(' · '))}</p>
     <div class="ws-badges">${badge(s.status || 'Partnership not set', statusKind(s.status))}${s.route ? badge('BRYC route', 'green') : ''}</div>
-    ${dl([['Campus / day', esc([s.campus, s.day].filter(Boolean).join(' · '))], ['Staff lead', esc(s.lead)], ['Main phone', contactLinks('', s.phone)], ['Address', esc(s.address)],
+    ${dl([['Campus / day', esc([s.campus, s.day].filter(Boolean).join(' · '))], ['Team lead', esc(s.lead)], ['Main phone', contactLinks('', s.phone)], ['Address', esc(s.address)],
       ['Website', site ? `<a href="${esc(site)}" rel="noopener" target="_blank">${esc(site.replace(/^https:\/\/(www\.)?/, ''))} ↗</a>` : '']])}
 
     <h3>Contacts</h3>
@@ -360,14 +484,18 @@ function renderSchool(s) {
 /* ---------- events ---------- */
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school]');
-  if (!t || !t.closest('#staff')) return;
-  if (t.dataset.openStudent) openStudent(t.dataset.openStudent);
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
+  if (!t || !t.closest('#staff') || !data) return;
+  if (t.id === 'ws-add-school') openAddSchool();
+  else if (t.id === 'ws-edit-goals') { editingGoals = true; renderGoals(); }
+  else if (t.id === 'ws-goals-cancel') { editingGoals = false; renderGoals(); }
+  else if (t.dataset.jumpStatus) jumpToStatus(t.dataset.jumpStatus);
+  else if (t.dataset.openStudent) openStudent(t.dataset.openStudent);
   else if (t.dataset.openSchool) openSchool(t.dataset.openSchool);
   else if (t.dataset.doneStudent) completeFollowUp(t, {kind: 'student', brycId: t.dataset.doneStudent});
   else if (t.dataset.doneSchool) completeFollowUp(t, {kind: 'school', row: t.dataset.doneSchool, school: t.dataset.school});
 });
-[['#student-search', renderStudents], ['#student-status', renderStudents], ['#student-year', renderStudents],
+[['#prospect-search', renderProspects], ['#prospect-kind', renderProspects], ['#fellow-search', renderFellows], ['#fellow-status', renderFellows], ['#fellow-year', renderFellows],
   ['#application-search', renderApplications], ['#application-status', renderApplications], ['#application-decision', renderApplications], ['#application-year', renderApplications],
   ['#task-search', renderFollowUps], ['#task-kind', renderFollowUps], ['#schools-search', renderSchools], ['#schools-status', renderSchools], ['#schools-view', renderSchools]]
   .forEach(([s, fn]) => $(s)?.addEventListener('input', () => data && fn()));

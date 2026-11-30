@@ -10,9 +10,11 @@
      workspace/data            the RAM Workspace: students, follow-ups, schools, counts
      workspace/schools         each school's contacts and touchpoints
      workspaceStudents/{id}    one student's record, application, emails, and history
-     staffAccess/{email}       who may read the workspace (from the STAFF tab)
+     staffAccess/{email}       who may read the workspace (from the TEAM tab)
+     public/schools            school names for the application's school list
    firestore.rules lets an account read only its own portal doc, and only
-   active staff read the workspace. Nothing in a browser can write.
+   the active team read the workspace. Anyone can read the school names.
+   Nothing in a browser can write.
 
    Writing uses the script owner's Google sign-in (oauthScopes must include
    https://www.googleapis.com/auth/datastore, and the owner must be an Owner or
@@ -135,18 +137,19 @@ function workspaceEntries(ss, withStudents) {
   const data = workspaceData(ss);
   const entries = [
     { path: 'workspace/data', json: JSON.stringify(data) },
-    { path: 'workspace/schools', json: JSON.stringify(schoolDetails(ss)) }
+    { path: 'workspace/schools', json: JSON.stringify(schoolDetails(ss)) },
+    { path: 'public/schools', json: JSON.stringify(data.schools.map(s => s.name).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }))) }
   ];
   if (withStudents) data.students.forEach(s => entries.push({ path: 'workspaceStudents/' + s.id, json: JSON.stringify(studentDetail(ss, s.id)) }));
   return entries;
 }
 
 
-// One document per STAFF row. The security rules read `active`.
+// One document per TEAM row. The security rules read `active`.
 function staffAccessEntries(ss) {
 
   return readObjects(staffSheet(ss)).filter(r => !isBlank(r.Email)).map(r => {
-    const role = normalizeText(r.Role) === 'admin' ? 'Admin' : normalizeText(r.Role) === 'staff' ? 'Staff' : '';
+    const role = teamRole(r.Role);
     return { path: 'staffAccess/' + cleanValue(r.Email).toLowerCase(), fields: {
       email: { stringValue: cleanValue(r.Email).toLowerCase() }, name: { stringValue: cleanValue(r.Name) },
       role: { stringValue: role }, active: { booleanValue: isTrue(r.Active) && !!role && cleanValue(r.Email).toLowerCase().endsWith('@' + STAFF.domain) }
@@ -155,7 +158,7 @@ function staffAccessEntries(ss) {
 }
 
 
-// Someone deleted from the STAFF tab loses access in Firebase too.
+// Someone deleted from the TEAM tab loses access in Firebase too.
 function removeOldStaffAccess(ss) {
 
   const listed = readObjects(staffSheet(ss)).map(r => cleanValue(r.Email).toLowerCase()).filter(Boolean);

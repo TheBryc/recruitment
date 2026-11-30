@@ -29,7 +29,7 @@ const LISTS = [
 ];
 
 export class Sheet {
-  constructor(name, id, headers) { this.name = name; this.id = id; this.rows = headers ? [headers.slice()] : []; }
+  constructor(name, id, headers) { this.name = name; this.id = id; this.rows = headers ? [headers.slice()] : []; this.formulas = {}; }
   getName() { return this.name; }
   getSheetId() { return this.id; }
   getLastRow() { let n = 0; this.rows.forEach((r, i) => { if (r.some(v => v !== '' && v !== undefined && v !== null)) n = i + 1; }); return n; }
@@ -49,6 +49,13 @@ export class Range {
   getValue() { return this.s.cell(this.r, this.c); }
   setValue(v) { this.s.set(this.r, this.c, v); return this; }
   setValues(vals) { vals.forEach((row, i) => row.forEach((v, j) => this.s.set(this.r + i, this.c + j, v))); return this; }
+  // Formulas are kept apart from values. copyTo moves row-relative references ($A2 -> $A95).
+  getFormula() { return this.s.formulas[this.r + ',' + this.c] || ''; }
+  copyTo(dest) {
+    const f = this.getFormula(), shift = dest.r - this.r;
+    if (f) dest.s.formulas[dest.r + ',' + dest.c] = f.replace(/(\$?[A-Z]{1,3})(\d+)/g, (m, col, row) => col + (Number(row) + shift));
+    else dest.setValue(this.getValue());
+  }
   getSheet() { return this.s; }
   getRow() { return this.r; }
   getLastRow() { return this.r + this.nr - 1; }
@@ -93,7 +100,7 @@ export function createEnv() {
   };
   const ctx = {
     console: {error() {}, warn() {}, log() {}},
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n, id++)), getUrl: () => 'https://sheet' }), flush() {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'PY28 RAM HQ', getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n, id++)), getUrl: () => 'https://sheet' }), flush() {} },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v),
       getAll: keys => Object.fromEntries(keys.filter(k => cache.has(k)).map(k => [k, cache.get(k)])),

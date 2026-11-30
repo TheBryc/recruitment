@@ -13,6 +13,8 @@ async function newPage(browser, errors, size = {width: 1280, height: 900}) {
   const ctx = await browser.newContext({viewport: size});
   await ctx.route(/gstatic\.com\/firebasejs\/.*\/(firebase-[a-z-]+\.js)/, r => { const f = r.request().url().match(/(firebase-[a-z-]+\.js)/)[1];
     r.fulfill({contentType: 'text/javascript', headers: {'Access-Control-Allow-Origin': '*'}, body: fs.readFileSync(D + '/' + fakes[f])}); });
+  await ctx.route(/firestore\.googleapis\.com/, async r => { const res = await fetch('http://localhost:8791/rest' + decodeURIComponent(new URL(r.request().url()).pathname).split('/documents')[1]);
+    r.fulfill({status: res.status, contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: await res.text()}); });
   await ctx.route(/portal-config\.js/, r => r.fulfill({contentType: 'text/javascript', body: "window.BRYC_PORTAL={submitUrl:'http://localhost:8791/exec'};"}));
   await ctx.route(/typekit|use\.typekit|googletagmanager|thebryc\.org/, r => r.abort());
   const page = await ctx.newPage();

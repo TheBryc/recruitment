@@ -753,3 +753,40 @@ label.locked input[type="radio"]{cursor:not-allowed}
 @media(max-width:600px){.ws-form-grid,.ws-answer-short{grid-template-columns:1fr}.ws-contact-links{text-align:left}.workspace-detail{padding:20px}}
 /* Phones: the workspace column can shrink, so the section menu scrolls sideways instead of widening the page. */
 @media(max-width:850px){.workspace-v18{grid-template-columns:minmax(0,1fr)}.workspace-v18 .staff-side{min-width:0}}
+
+/* RAM Workspace: names that open records, recruitment goals, add a school. */
+.ws-name{display:block;border:0;background:none;padding:0;font:inherit;font-weight:800;color:var(--ink);text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:#d4d4d8;text-decoration-thickness:1px;text-underline-offset:3px}
+.ws-name:hover,.ws-name:focus-visible{color:var(--pink-text);text-decoration-color:currentColor}
+.ws-list-row .ws-name{font-size:.91rem}.ws-task .ws-name{font-size:.94rem}
+.ws-who{font-size:inherit;color:inherit}
+.ws-who .ws-name{display:inline;font-weight:700;color:#5d5f66}
+.ws-add-school{flex:0 0 auto;min-height:45px;padding:10px 18px}
+button.ws-pipeline{display:block;width:100%;border:0;background:none;padding:6px 8px;margin:6px -8px;border-radius:8px;font:inherit;color:inherit;text-align:left;cursor:pointer;width:calc(100% + 16px)}
+button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
+.ws-goals{margin:10px 0 20px}
+.ws-goals .workspace-panel-head{margin-bottom:10px}
+.ws-meters{display:grid;gap:4px}
+.ws-meter{display:grid;grid-template-columns:minmax(150px,200px) minmax(0,1fr) minmax(120px,150px);align-items:center;gap:18px;padding:12px 8px;margin:0 -8px;border-radius:8px;position:relative;outline:none}
+.ws-meter:hover,.ws-meter:focus-visible{background:#faf6f7}
+.ws-meter:focus-visible{box-shadow:0 0 0 2px var(--pink)}
+.ws-meter-name strong{display:block;font-size:.95rem}
+.ws-meter-name small{display:block;font-size:.76rem;color:#75757a;margin-top:2px}
+.ws-meter-track{height:12px;border-radius:6px;background:var(--pink-soft);overflow:hidden}
+.ws-meter-track i{display:block;height:100%;background:var(--pink);border-radius:6px;min-width:0}
+.ws-meter.no-goal .ws-meter-track{background:#f0f0f2}
+.ws-meter-figure{text-align:right;line-height:1.2}
+.ws-meter-figure strong{font-size:1.35rem;font-weight:800}
+.ws-meter-figure span{display:block;font-size:.78rem;color:#5d5f66;margin-top:2px;font-variant-numeric:tabular-nums}
+.ws-meter-bar{position:relative}
+.ws-meter-tip{position:absolute;bottom:calc(100% + 8px);transform:translateX(-50%);background:#161616;color:#fff;font-size:.76rem;font-weight:700;padding:6px 10px;border-radius:6px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s;z-index:2}
+.ws-meter:hover .ws-meter-tip,.ws-meter:focus-visible .ws-meter-tip{opacity:1}
+.ws-goal-met{display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:.7rem;font-weight:800;color:#217448;background:#e3f5e9;border-radius:50px;padding:2px 8px;vertical-align:middle}
+.ws-goals-note{font-size:.78rem;color:#75757a;margin:12px 0 0}
+.ws-goals-form .ws-goals-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ws-goals-form label{font-size:.8rem;font-weight:800;color:#55565c}
+.ws-goals-form label small{display:block;font-weight:400;color:#75757a;font-size:.72rem;margin-top:1px}
+.ws-goals-form input{display:block;width:100%;margin-top:6px;padding:10px 12px;border:1px solid #cfcfd5;border-radius:6px;font:inherit;font-weight:400}
+.ws-goals-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.ws-goals-actions .ws-form-msg{margin:0}
+@media(max-width:850px){.ws-goals-form .ws-goals-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.ws-meter{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}.ws-meter-bar{grid-column:1/-1;grid-row:2}.ws-add-school{width:100%}}

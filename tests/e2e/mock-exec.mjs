@@ -2,13 +2,17 @@
 import http from 'node:http';
 import {createEnv, HEADERS, Sheet} from '../../apps-script/test/harness.mjs';
 const env = createEnv();
-// Staff workspace: two approved accounts and the school contact/touchpoint tabs.
-env.sheets.STAFF = new Sheet('STAFF', 80, ['Email', 'Name', 'Role', 'Active', 'Added']);
-env.sheets.STAFF.appendRow(['forrest@thebryc.org', 'Forrest Middlebrook', 'Admin', true, '']);
-env.sheets.STAFF.appendRow(['ana@thebryc.org', 'Ana Staff', 'Staff', true, '']);
+// Team workspace: two approved accounts (Ana's role still says Staff, the old
+// name) and the school contact/touchpoint tabs.
+env.sheets.TEAM = new Sheet('TEAM', 80, ['Email', 'Name', 'Role', 'Active', 'Added']);
+env.sheets.TEAM.appendRow(['forrest@thebryc.org', 'Forrest Middlebrook', 'Admin', true, '']);
+env.sheets.TEAM.appendRow(['ana@thebryc.org', 'Ana Staff', 'Staff', true, '']);
 env.sheets.SCHOOL_CONTACTS = new Sheet('SCHOOL_CONTACTS', 81, ['Contact ID', 'School', 'First Name', 'Last Name', 'Title', 'Email', 'Phone', 'Preferred Contact Method', 'Primary Contact', 'Status', 'Notes', 'Added', 'Updated']);
 env.sheets.SCHOOL_TOUCHPOINTS = new Sheet('SCHOOL_TOUCHPOINTS', 82, ['Touchpoint ID', 'Date', 'School', 'Contact', 'Type', 'Staff', 'Summary', 'Next Step', 'Follow-up Date', 'Follow-up Done']);
-for (const s of [['Thrive Academy', 'Thrive Academy', 'East Baton Rouge', '', 'Yes'], ['Brusly High School', 'West Baton Rouge Parish School System', 'West Baton Rouge', '', 'No']]) env.sheets.SCHOOLS.appendRow(s);
+// SCHOOLS with RAM HQ's columns.
+env.sheets.SCHOOLS = new Sheet('SCHOOLS', 83, ['School', 'School District', 'School Parish', 'Notes', 'Transportation Route (From PY27)', 'School ID', 'Partnership Status',
+  'BRYC Campus', 'Program Day', 'Staff Lead', 'Main Phone', 'Address', 'Website', 'Primary Contact', '# Contacts', 'Last Touchpoint', 'Next Follow-up']);
+for (const s of [['Thrive Academy', 'Thrive Academy', 'East Baton Rouge', '', 'Yes', 'SCH-087'], ['Brusly High School', 'West Baton Rouge Parish School System', 'West Baton Rouge', '', 'No', 'SCH-089']]) env.sheets.SCHOOLS.appendRow(s);
 const send = (res, code, obj) => { res.writeHead(code, {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}); res.end(JSON.stringify(obj)); };
 // Apps Script takes a few seconds to answer; set with {op: 'delay', value: ms}.
 let execDelay = 0;
@@ -37,11 +41,18 @@ http.createServer((req, res) => {
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
     try {
       if (req.url === '/exec' && req.method === 'POST') { const out = env.ctx.doPost({postData: {contents: body}}).body; return setTimeout(() => send(res, 200, out), execDelay); }
+      // Firestore's REST shape, for the public school list (script.js reads it without the SDK).
+      if (req.url.startsWith('/rest/')) {
+        const f = env.firestore.docs.get(decodeURIComponent(req.url.slice(6)));
+        return f && req.url.startsWith('/rest/public/') ? send(res, 200, {fields: {json: {stringValue: f.json.stringValue}}}) : send(res, 404, {error: {code: 404}});
+      }
       if (req.url.startsWith('/firestore?')) { const [code, out] = readCopy(req.url); return setTimeout(() => send(res, code, out), 60); }
       if (req.url === '/admin') { // {op, row?, header?, value?}
         const a = JSON.parse(body || '{}');
         if (a.op === 'process') env.ctx.processPending();
-        if (a.op === 'set') env.sheets.MASTER.set(a.row, HEADERS.MASTER.indexOf(a.header) + 1, a.value);
+        // A MASTER cell, by row number or by the student's BRYC ID.
+        if (a.op === 'set') { const row = a.brycId ? env.sheets.MASTER.rows.findIndex(r => r[HEADERS.MASTER.indexOf('BRYC ID')] === a.brycId) + 1 : a.row;
+          env.sheets.MASTER.set(row, HEADERS.MASTER.indexOf(a.header) + 1, a.value); }
         if (a.op === 'enable') require_enable(a.task);
         if (a.op === 'clock') vm.runInContext(`PORTAL.clock = ${JSON.stringify(a.value)}`, env.ctx);
         if (a.op === 'school') env.sheets.SCHOOLS.appendRow(a.row);
