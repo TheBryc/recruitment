@@ -7,7 +7,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   const b = await chromium.launch();
   const open = async opts => {
     const c = await b.newContext(Object.assign({reducedMotion: 'reduce'}, opts));
-    await c.route(/typekit|thebryc\.org|gstatic/, r => r.abort());
+    await c.route(/typekit|thebryc\.org|gstatic|firestore\.googleapis/, r => r.abort());
     const p = await c.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
     await p.goto(BASE); await p.waitForTimeout(800);
     return {c, p, errs};

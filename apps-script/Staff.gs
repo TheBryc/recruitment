@@ -1,21 +1,31 @@
 /* =========================================================
-   BRYC RAM WORKSPACE (STAFF)
-   The staff workspace on the admissions site reads and updates RAM HQ
-   through these requests. Staff sign in with their @thebryc.org Google
+   BRYC RAM WORKSPACE (TEAM)
+   The team workspace on the admissions site reads and updates RAM HQ
+   through these requests. The team signs in with their @thebryc.org Google
    account; every request carries that sign-in token, which is checked with
-   Google, and the account must be listed as Active on the STAFF tab.
+   Google, and the account must be listed as Active on the TEAM tab (named
+   STAFF before; either name works).
 
    Lives in the same Apps Script project as Code.gs and Portal.gs.
    ========================================================= */
 
 const STAFF = {
-  sheet: 'STAFF',
+  sheet: 'TEAM',
+  oldSheet: 'STAFF',      // the tab's earlier name
   logSheet: 'STAFF_LOG',
+  goalsSheet: 'GOALS',
   domain: 'thebryc.org',
   headers: {
-    STAFF: ['Email', 'Name', 'Role', 'Active', 'Added'],
-    STAFF_LOG: ['Time', 'Staff', 'Action', 'Record', 'Field', 'Old Value', 'New Value']
+    TEAM: ['Email', 'Name', 'Role', 'Active', 'Added'],
+    STAFF_LOG: ['Time', 'Staff', 'Action', 'Record', 'Field', 'Old Value', 'New Value'],
+    GOALS: ['Recruitment Year', 'Referrals', 'Prospects', 'Applications', 'Fellows', 'Updated', 'Updated By']
   },
+
+  // Recruitment goals on the overview, in this order. Each counts everyone in
+  // this RAM HQ: referrals (Referral Date), prospects (Get more info, Inquiry
+  // Date), applications (Application Date), and Fellows (onboarding complete).
+  goals: [['referrals', 'Referrals'], ['prospects', 'Prospects'], ['applications', 'Applications'], ['fellows', 'Fellows']],
+  fellowStatuses: ['Matriculating', 'RAM Complete'],
 
   // MASTER columns staff can change from the workspace. Decisions are Admin-only
   // because setting and releasing them emails the family.
@@ -28,6 +38,8 @@ const STAFF = {
   contactMethods: ['Email', 'Phone', 'Text'],
   touchpointTypes: ['Email', 'Call', 'Text', 'Meeting', 'School Visit', 'Presentation', 'Lunch Visit', 'College Fair', 'Event', 'Other'],
   partnershipStatuses: ['Prospect', 'Active', 'Paused', 'Inactive'],
+  campuses: ['Downtown', 'Airline'],
+  programDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday'],
   maxNote: 2000
 };
 
@@ -44,7 +56,8 @@ function handleStaff(payload) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const staff = requireStaff(ss, user);
     const actions = { load: staffLoad, student: staffStudent, updateStudent: staffUpdateStudent, school: staffSchool,
-      addContact: staffAddContact, logTouchpoint: staffLogTouchpoint, completeFollowUp: staffCompleteFollowUp };
+      addContact: staffAddContact, logTouchpoint: staffLogTouchpoint, completeFollowUp: staffCompleteFollowUp,
+      addSchool: staffAddSchool, saveGoals: staffSaveGoals };
     const action = actions[payload.staffAction];
     if (!action) throw new PortalError('Unknown request.');
 
@@ -60,15 +73,15 @@ function handleStaff(payload) {
 }
 
 
-// A verified @thebryc.org Google account listed as Active on the STAFF tab.
+// A verified @thebryc.org Google account listed as Active on the TEAM tab.
 function requireStaff(ss, user) {
 
-  const denied = 'Your account has not been approved for the RAM Workspace. Ask a RAM administrator to add you to the STAFF tab in RAM HQ.';
+  const denied = `Your account has not been approved for the RAM Workspace. Ask a RAM administrator to add you to the ${staffSheet(ss).getName()} tab in RAM HQ.`;
   if (!user.verified || !user.email.endsWith('@' + STAFF.domain)) throw new PortalError('Please sign in with your BRYC (@thebryc.org) Google account.');
 
   const row = readObjects(staffSheet(ss)).find(r => cleanValue(r.Email).toLowerCase() === user.email);
   if (!row || !isTrue(row.Active)) throw new PortalError(denied);
-  const role = normalizeText(row.Role) === 'admin' ? 'Admin' : normalizeText(row.Role) === 'staff' ? 'Staff' : '';
+  const role = teamRole(row.Role);
   if (!role) throw new PortalError(denied);
 
   return { email: user.email, name: cleanValue(row.Name) || user.email, role: role, admin: role === 'Admin' };
@@ -96,6 +109,7 @@ function workspaceData(ss) {
   return {
     lists: lists,
     overview: overviewCounts(students, lists),
+    goals: goalsView(ss, students),
     students: students,
     followUps: followUps(ss, students),
     schools: schoolRows(ss)
@@ -281,6 +295,73 @@ function staffLogTouchpoint(ss, staff, payload) {
 }
 
 
+// A new school on the SCHOOLS tab. It shows in the workspace and in the
+// application's school list right away.
+function staffAddSchool(ss, staff, payload) {
+
+  const f = cleanPortalFields(payload.school, ['School', 'School District', 'School Parish', 'Partnership Status', 'BRYC Campus',
+    'Program Day', 'Staff Lead', 'Main Phone', 'Address', 'Website', 'Transportation Route', 'Notes']);
+  const name = cleanValue(f.School).replace(/\s+/g, ' ');
+  if (!name) throw new PortalError('Please enter the school name.');
+  if (name.length > 120) throw new PortalError('Please shorten the school name.');
+  const existing = schoolRows(ss).find(s => normalizeText(s.name) === normalizeText(name));
+  if (existing) throw new PortalError(`${existing.name} is already on the list.`);
+  [['Partnership Status', STAFF.partnershipStatuses, 'partnership status'], ['BRYC Campus', STAFF.campuses, 'campus'],
+    ['Program Day', STAFF.programDays, 'program day'], ['Transportation Route', ['Yes', 'No'], 'transportation answer']]
+    .forEach(([h, list, label]) => { if (f[h] && !list.includes(f[h])) throw new PortalError(`Please choose a ${label} from the list.`); });
+  let site = cleanValue(f.Website).replace(/^http:\/\//i, 'https://');
+  if (site && !/^https:\/\//i.test(site)) site = 'https://' + site;
+  if (site && !/^https:\/\/[^\s"'<>.]+\.[^\s"'<>]+$/i.test(site)) throw new PortalError('Please check the website address.');
+
+  withLock(() => {
+    const sheet = ss.getSheetByName(PORTAL.schoolsSheet);
+    const map = getHeaderMap(sheet);
+    const routeHeader = map[normalizeHeader('Transportation Route')] ? 'Transportation Route' : 'Transportation Route (From PY27)';
+    const fields = Object.assign({}, f, { School: name, Website: site, 'School ID': nextSequenceId(sheet, 'School ID', 'SCH-', 3) });
+    delete fields['Transportation Route'];
+    fields[routeHeader] = f['Transportation Route'] || '';
+    const row = writeFirstEmpty(sheet, 'School', fields);
+    copySummaryFormulas(sheet, row);
+    logStaffChange(ss, staff, 'Add school', name, 'School', '', name, new Date());
+  });
+
+  SpreadsheetApp.flush();
+  syncWorkspace(ss);
+  return Object.assign(staffLoad(ss, staff), { added: name });
+}
+
+
+// The recruitment goals on the overview (Admins only). Blank clears a goal.
+function staffSaveGoals(ss, staff, payload) {
+
+  if (!staff.admin) throw new PortalError('Only RAM administrators can change the goals.');
+  const year = recruitmentYear(ss), values = {};
+  STAFF.goals.forEach(([key, label]) => {
+    const raw = cleanValue((payload.goals || {})[key]).replace(/,/g, '');
+    if (raw === '') { values[label] = ''; return; }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 100000) throw new PortalError(`Please enter the ${label.toLowerCase()} goal as a whole number, or leave it blank.`);
+    values[label] = n;
+  });
+
+  withLock(() => {
+    const sheet = portalSheetWith(ss, STAFF.goalsSheet, STAFF.headers.GOALS);
+    const found = findRow(sheet, 'Recruitment Year', year);
+    const before = found ? found.values : {};
+    const now = new Date();
+    const fields = Object.assign({ 'Recruitment Year': year }, values, { Updated: now, 'Updated By': staff.name });
+    if (found) writeRow(sheet, found.row, fields); else appendByHeader(sheet, fields);
+    STAFF.goals.forEach(([, label]) => {
+      const was = isBlank(before[label]) ? '' : String(before[label]);
+      if (was !== String(values[label])) logStaffChange(ss, staff, 'Set goal', year, label + ' goal', was, values[label], now);
+    });
+  });
+
+  syncWorkspace(ss);
+  return staffLoad(ss, staff);
+}
+
+
 // A follow-up staff typed into Next Action clears; a school follow-up is checked done.
 // Next actions the script sets clear on their own when the student's status changes.
 function staffCompleteFollowUp(ss, staff, payload) {
@@ -321,6 +402,7 @@ function studentSummary(r) {
     guardian: [r['Guardian First Name'], r['Guardian Last Name']].map(cleanValue).filter(Boolean).join(' '),
     guardianPhone: cleanValue(r['Guardian Phone Number']), guardianEmail: cleanValue(r['Guardian Email']),
     referral: isoDate(r['Referral Date']), inquiry: isoDate(r['Inquiry Date']), applied: isoDate(r['Application Date']),
+    referredBy: cleanValue(r['Referred By']), onboarded: isoDate(r['Onboarding Date']),
     appStatus: cleanValue(r['Application Status']), decision: cleanValue(r.Decision), released: isReleased(r['Decision Released']),
     onboarding: cleanValue(r['Onboarding Status']),
     incomeRequired: cleanValue(r['Income Verification Required']), incomeStatus: cleanValue(r['Income Verification Status']),
@@ -345,9 +427,36 @@ function overviewCounts(students, lists) {
     toRelease: count(s => s.decision && !s.released),
     admitted: count(s => isAdmitted(s.decision)),
     onboarded: count(s => /complete/i.test(s.onboarding)),
+    fellows: count(s => STAFF.fellowStatuses.includes(s.ramStatus)),
     incomePending: count(s => normalizeText(s.incomeRequired) === 'yes' && !/verified|complete|not required/i.test(s.incomeStatus)),
     pipeline: pipeline
   };
+}
+
+
+// Goals for this RAM HQ's recruitment year (PY28 for "PY28 RAM HQ"), from the
+// GOALS tab, with how many students count toward each so far.
+function goalsView(ss, students) {
+
+  const year = recruitmentYear(ss);
+  const row = readObjects(ss.getSheetByName(STAFF.goalsSheet)).find(r => cleanValue(r['Recruitment Year']) === year) || {};
+  const count = fn => students.filter(fn).length;
+  const actual = { referrals: count(s => s.referral), prospects: count(s => s.inquiry), applications: count(s => s.applied),
+    fellows: count(s => STAFF.fellowStatuses.includes(s.ramStatus)) };
+  return {
+    year: year, updated: isoDate(row.Updated), updatedBy: cleanValue(row['Updated By']),
+    metrics: STAFF.goals.map(([key, label]) => {
+      const goal = Number(row[label]);
+      return { key: key, label: label, count: actual[key], goal: Number.isInteger(goal) && goal > 0 ? goal : null };
+    })
+  };
+}
+
+
+function recruitmentYear(ss) {
+
+  const m = String(ss.getName()).match(/\bPY\s?(\d{2})\b/i);
+  return m ? 'PY' + m[1] : 'This year';
 }
 
 
@@ -398,7 +507,8 @@ function staffLists(ss) {
     ramStatus: column('Current RAM Status (automatic)'),
     nextAction: column('Next Action'),
     contactTitles: STAFF.contactTitles, contactMethods: STAFF.contactMethods,
-    touchpointTypes: STAFF.touchpointTypes, partnershipStatuses: STAFF.partnershipStatuses
+    touchpointTypes: STAFF.touchpointTypes, partnershipStatuses: STAFF.partnershipStatuses,
+    campuses: STAFF.campuses, programDays: STAFF.programDays
   };
 }
 
@@ -407,9 +517,34 @@ function staffLists(ss) {
    HELPERS
    ========================================================= */
 
+// The TEAM tab (or STAFF, its earlier name).
 function staffSheet(ss) {
 
-  return portalSheetWith(ss, STAFF.sheet, STAFF.headers.STAFF);
+  return ss.getSheetByName(STAFF.sheet) || ss.getSheetByName(STAFF.oldSheet) || portalSheetWith(ss, STAFF.sheet, STAFF.headers.TEAM);
+}
+
+
+// Admin, or Team (also accepts Staff, the earlier name).
+function teamRole(value) {
+
+  const v = normalizeText(value);
+  return v === 'admin' ? 'Admin' : ['team', 'team member', 'staff'].includes(v) ? 'Team' : '';
+}
+
+
+// SCHOOLS fills Primary Contact, # Contacts, Last Touchpoint, and Next Follow-up
+// with formulas. A new school gets the same formulas as the school above it.
+function copySummaryFormulas(sheet, row) {
+
+  const map = getHeaderMap(sheet);
+  ['Primary Contact', '# Contacts', 'Last Touchpoint', 'Next Follow-up'].forEach(h => {
+    const col = map[normalizeHeader(h)];
+    if (!col) return;
+    for (let r = row - 1; r >= Math.max(2, row - 5); r--) {
+      const source = sheet.getRange(r, col);
+      if (source.getFormula()) { source.copyTo(sheet.getRange(row, col)); return; }
+    }
+  });
 }
 
 
@@ -489,14 +624,14 @@ function writeFirstEmpty(sheet, keyHeader, fields) {
 }
 
 
-function nextSequenceId(sheet, header, prefix) {
+function nextSequenceId(sheet, header, prefix, digits) {
 
   let highest = 0;
   readObjects(sheet).forEach(r => {
     const m = cleanValue(r[header]).match(new RegExp('^' + prefix + '(\\d+)$'));
     if (m) highest = Math.max(highest, Number(m[1]));
   });
-  return prefix + String(highest + 1).padStart(4, '0');
+  return prefix + String(highest + 1).padStart(digits || 4, '0');
 }
 
 

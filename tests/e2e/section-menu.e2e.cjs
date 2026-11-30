@@ -5,12 +5,12 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
 (async () => {
   const b = await chromium.launch();
   const c = await b.newContext({viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'});
-  await c.route(/typekit|thebryc\.org|gstatic/, r => r.abort());
+  await c.route(/typekit|thebryc\.org|gstatic|firestore\.googleapis/, r => r.abort());
   const p = await c.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(BASE); await p.waitForTimeout(800);
   const cur = () => p.evaluate(() => document.querySelector('.section-rail [aria-current="true"] .rail-label')?.textContent);
 
-  ok(await p.evaluate(() => [...document.querySelectorAll('.footer-links > *')].map(n => n.textContent.replace(/[↗(].*$/s, '').trim()).join('|')) === 'Home|About BRYC|FAQs|Staff sign-in', 'footer has Home, About BRYC, FAQs, Staff sign-in');
+  ok(await p.evaluate(() => [...document.querySelectorAll('.footer-links > *')].map(n => n.textContent.replace(/[↗(].*$/s, '').trim()).join('|')) === 'Home|About BRYC|FAQs|Team sign-in', 'footer has Home, About BRYC, FAQs, Team sign-in');
   ok(await p.isVisible('.section-rail'), 'rail shows on the home page');
   ok(await p.evaluate(() => [...document.querySelectorAll('.section-rail .rail-label')].map(n => n.textContent).join('|')) === 'Home|The basics|What BRYC offers|How to apply|Next steps', 'rail lists the five sections');
   ok(await cur() === 'Home', 'starts on Home');
@@ -40,7 +40,7 @@ let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); 
   await c.close();
 
   const m = await b.newContext({viewport: {width: 390, height: 844}, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce'});
-  await m.route(/typekit|thebryc\.org|gstatic/, r => r.abort());
+  await m.route(/typekit|thebryc\.org|gstatic|firestore\.googleapis/, r => r.abort());
   const q = await m.newPage(); await q.goto(BASE); await q.waitForTimeout(800);
   ok(!(await q.isVisible('.section-rail')), 'no rail on phones');
   ok(!(await q.isVisible('.to-top')), 'no Back to top before scrolling');

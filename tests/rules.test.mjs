@@ -39,6 +39,8 @@ beforeEach(async () => {
     await setDoc(doc(db, 'workspaceStudents', 'PY28-0001'), copy({id: 'PY28-0001'}));
     await setDoc(doc(db, 'portal', 'uid-casey'), copy({household: {}}));
     await setDoc(doc(db, 'portal', 'uid-dana'), copy({household: {}}));
+    await setDoc(doc(db, 'public', 'schools'), copy(['Thrive Academy']));
+    await setDoc(doc(db, 'public', 'other'), copy({}));
   });
 });
 
@@ -103,6 +105,13 @@ test('no browser can write, change, or delete anything', async () => {
   await assertFails(setDoc(doc(as(UNLISTED), 'staffAccess', 'new@thebryc.org'), {active: true}));
   await assertFails(setDoc(doc(as(ADMIN), 'staffAccess', 'forrest@thebryc.org'), {active: true, role: 'Admin'}));
   await assertFails(setDoc(doc(as(FAMILY), 'anything', 'else'), {x: 1}));
+});
+test('anyone can read the school names, and nothing else under public', async () => {
+  await assertSucceeds(getDoc(doc(anon(), 'public', 'schools')));
+  await assertSucceeds(getDoc(doc(as(FAMILY), 'public', 'schools')));
+  await assertFails(getDoc(doc(anon(), 'public', 'other')));
+  await assertFails(getDocs(collection(anon(), 'public')));
+  await assertFails(setDoc(doc(as(ADMIN), 'public', 'schools'), copy(['Fake School'])));
 });
 test('other collections are closed', async () => {
   await assertFails(getDoc(doc(as(ADMIN), 'ramSandbox', 'g-forrest')));

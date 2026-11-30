@@ -186,8 +186,11 @@ async function sendForm(type,form,msg,button,thanks,optimistic,again){
  if(first){msg.textContent='Please fix the highlighted questions.';first.focus({preventScroll:true});first.scrollIntoView({behavior:'smooth',block:'center'});return;}
  sendForm(type,form,msg,form.querySelector('button[type="submit"]'),thanks,true,again);}));
 $$('[data-scroll]').forEach(n=>n.addEventListener('click',e=>{e.preventDefault();if(!$('#home').classList.contains('active'))view('home');document.getElementById(n.dataset.scroll)?.scrollIntoView({behavior:'smooth'});}));
-// schools.json is the single school list for the public form and the staff workspace.
+// The school list: the SCHOOLS tab in RAM HQ, copied to Firebase (public/schools)
+// so a school the team adds shows up here right away. schools.json is the fallback.
 let schoolList=[];try{const r=await fetch('schools.json');if(r.ok)schoolList=await r.json();}catch(e){}
+fetch('https://firestore.googleapis.com/v1/projects/bryc-recruitment/databases/(default)/documents/public/schools')
+ .then(r=>r.ok?r.json():null).then(d=>{const list=JSON.parse(d?.fields?.json?.stringValue||'null');if(Array.isArray(list)&&list.length)schoolList=list;}).catch(()=>{});
 
 const OTHER='__other__';
 function syncSchoolControl(wrapper){

@@ -20,12 +20,25 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
     'Guardian Relationship': 'Aunt', 'Guardian Phone': '2255550123', 'Guardian Email': 'casey@example.com', 'Student Signature': 'Jordan Sample',
     'Guardian Signature': 'Casey Sample', 'Short Response #1': 'I joined the debate team even though I was nervous. <b>bold?</b>'}});
   ok(sub.ok, 'test application submitted: ' + (sub.error || ''));
+  // A referral and a Get more info form: the Prospects & Referrals tab.
+  const form = async body => (await fetch(EXEC, {method: 'POST', body: JSON.stringify(body)})).json();
+  await form({form: 'referral', fields: {'Referrer First Name': 'Pat', 'Referrer Last Name': 'Counselor', 'Referrer Email': 'pat@school.org', 'Which best describes you?': 'School counselor',
+    'Student First Name': 'Riley', 'Student Last Name': 'Lane', 'School': 'Thrive Academy', 'School Not Listed': 'No', 'Current Grade': '8th',
+    'Has Guardian Contact': 'Yes', 'Guardian First Name': 'Dana', 'Guardian Last Name': 'Lane', 'Guardian Relationship': 'Mother', 'Guardian Phone': '(225) 555-0199'}});
+  await form({form: 'inquiry', fields: {'Submitted By': 'Parent or guardian', 'Student First Name': 'Sam', 'Student Last Name': 'Tate', 'School': 'Brusly High School',
+    'Current Grade': '8th grade', 'Guardian First Name': 'Lou', 'Guardian Last Name': 'Tate', 'Guardian Relationship': 'Father', 'Guardian Phone': '225-555-0177',
+    'How did you first hear about BRYC?': 'A friend'}});
   await admin({op: 'process'});
+  // Jordan's MASTER row (the referral and Get more info form came in too).
+  const jordan = sheets => sheets.MASTER.find(r => r[sheets.MASTER[0].indexOf('Fellow First Name')] === 'Jordan');
+  const jordanId = (s0 => jordan(s0.sheets)[s0.sheets.MASTER[0].indexOf('BRYC ID')])(await admin());
 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({viewport: {width: 1280, height: 900}});
   await ctx.route(/gstatic\.com\/firebasejs\/.*\/(firebase-[a-z-]+\.js)/, r => { const f = r.request().url().match(/(firebase-[a-z-]+\.js)/)[1];
     r.fulfill({contentType: 'text/javascript', headers: {'Access-Control-Allow-Origin': '*'}, body: fs.readFileSync(D + '/' + fakes[f])}); });
+  await ctx.route(/firestore\.googleapis\.com/, async r => { const res = await fetch('http://localhost:8791/rest' + decodeURIComponent(new URL(r.request().url()).pathname).split('/documents')[1]);
+    r.fulfill({status: res.status, contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: await res.text()}); });
   await ctx.route(/portal-config\.js/, r => r.fulfill({contentType: 'text/javascript', body: `window.BRYC_PORTAL={submitUrl:'${EXEC}'};`}));
   await ctx.route(/typekit|use\.typekit|googletagmanager|thebryc\.org\//, r => r.abort());
   const page = await ctx.newPage(); const errors = [];
@@ -46,21 +59,37 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok((await page.textContent('#login-security-status')).includes('@thebryc.org'), 'a non-BRYC account is turned away');
   await signOut();
   await signIn('new@thebryc.org');
-  ok((await page.textContent('#login-security-status')).includes('STAFF tab'), 'a BRYC account not on the STAFF tab is turned away: ' + await page.textContent('#login-security-status'));
+  ok((await page.textContent('#login-security-status')).includes('TEAM tab'), 'a BRYC account not on the TEAM tab is turned away: ' + await page.textContent('#login-security-status'));
   ok(!(await page.isVisible('#staff-protected')), 'and sees no records');
   await signOut();
 
   // 2. Staff: overview, students, an application, and updates.
   await signIn('ana@thebryc.org');
   ok(await page.isVisible('#staff-protected'), 'approved staff get in');
-  ok((await page.textContent('#auth-status')).includes('Ana Staff · Staff'), 'shows who is signed in');
+  ok((await page.textContent('#auth-status')).includes('Ana Staff · Team'), 'shows who is signed in, with the role Team');
+  ok(await page.textContent('#staff-heading') === 'Recruitment Overview', 'heading is capitalized');
+  ok(await page.isVisible('#ws-goals') && !(await page.$('#ws-edit-goals')), 'goals show; only Admins can edit them');
+  ok((await page.textContent('#ws-goals')).includes('PY28 RECRUITMENT GOALS'), 'goals are for PY28');
   const metric = async name => page.evaluate(n => [...document.querySelectorAll('.workspace-metric')].find(m => m.querySelector('span').textContent === n)?.querySelector('strong').textContent, name);
   ok(await metric('Applications') === '1' && await metric('Awaiting a decision') === '1', 'overview counts from RAM HQ');
   ok((await page.textContent('#workspace-priority-list')).includes('Review Application'), 'priorities show the next action');
   await page.screenshot({path: `${SHOTS}/w1-overview.png`, fullPage: true});
-  await page.click('[data-staff-tab=students]');
-  ok((await page.textContent('#students-body')).includes('Jordan Sample'), 'students table lists Jordan');
-  await page.fill('#student-search', 'zzz'); ok((await page.textContent('#students-body')).includes('No students match'), 'search filters'); await page.fill('#student-search', '');
+  // Pipeline statuses open the matching tab.
+  await page.click('[data-jump-status="Referred"]');
+  ok(await page.textContent('#staff-heading') === 'Prospects & Referrals' && await page.inputValue('#prospect-kind') === 'Referred', 'clicking Referred opens Prospects & Referrals, filtered');
+  ok((await page.textContent('#prospects-body')).includes('Riley Lane') && !(await page.textContent('#prospects-body')).includes('Sam Tate'), 'only the referred student');
+  ok((await page.textContent('#prospects-body')).includes('Referred by Pat Counselor (School counselor)'), 'shows who referred them');
+  await page.selectOption('#prospect-kind', 'all');
+  ok((await page.textContent('#prospects-body')).includes('Sam Tate') && !(await page.textContent('#prospects-body')).includes('Jordan Sample'), 'prospects and referrals, but not applicants');
+  await page.fill('#prospect-search', 'zzz'); ok((await page.textContent('#prospects-body')).includes('No prospects or referrals match'), 'search filters'); await page.fill('#prospect-search', '');
+  await page.screenshot({path: `${SHOTS}/w5-prospects.png`, fullPage: false});
+  // Clicking a name opens the record.
+  await page.click('#prospects-body .ws-name:text("Riley Lane")');
+  await page.waitForFunction(() => document.querySelector('#workspace-detail-content h2')?.textContent === 'Riley Lane', null, {timeout: 8000}).catch(() => {});
+  ok(await page.isVisible('#workspace-detail') && await page.textContent('#workspace-detail-content h2') === 'Riley Lane', 'clicking a student\'s name opens their record');
+  await page.click('#workspace-detail-close');
+  await page.click('[data-staff-tab=fellows]');
+  ok((await page.textContent('#fellows-body')).includes('No Fellows yet'), 'no Fellows before anyone finishes onboarding');
   await page.click('[data-staff-tab=applications]');
   await page.click('#applications-body [data-open-student]');
   await page.waitForSelector('#ws-student-form', {timeout: 8000});
@@ -74,14 +103,14 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok(await page.textContent('#ws-student-msg') === 'Saved.', 'status and notes saved');
   ok(/Application Status: .+ → Under review/.test(await page.textContent('#workspace-detail-content')), 'the change shows in history');
   await page.screenshot({path: `${SHOTS}/w2-student.png`, fullPage: false});
-  let s = await admin(); let M = s.sheets.MASTER; ok(M[1][M[0].indexOf('Application Status')] === 'Under review' && M[1][M[0].indexOf('RAM Notes')] === 'Called Casey 12/1.', 'MASTER updated');
+  let s = await admin(); let M = s.sheets.MASTER, J = jordan(s.sheets); ok(J[M[0].indexOf('Application Status')] === 'Under review' && J[M[0].indexOf('RAM Notes')] === 'Called Casey 12/1.', 'MASTER updated');
   ok(s.sheets.STAFF_LOG && s.sheets.STAFF_LOG.length === 3, 'two changes logged in STAFF_LOG');
   await page.click('#workspace-detail-close');
 
   // 3. Schools: add a contact, log a visit with a follow-up, and mark it done.
   await page.click('[data-staff-tab=schools]');
   await page.fill('#schools-search', 'Thrive');
-  await page.click('#schools-body [data-open-school]');
+  await page.click('#schools-body .ws-name');
   await page.waitForSelector('#ws-contact-form', {state: 'attached', timeout: 8000});
   await page.click('.ws-add summary');
   await page.fill('#ws-contact-form [name="First Name"]', 'Pat'); await page.fill('#ws-contact-form [name="Last Name"]', 'Lee');
@@ -107,6 +136,35 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.waitForFunction(() => !document.querySelector('#workspace-tasks').textContent.includes('Send flyers'), null, {timeout: 8000}).catch(() => {});
   ok(!(await page.textContent('#workspace-tasks')).includes('Send flyers'), 'marked done');
   s = await admin(); ok(s.sheets.SCHOOL_CONTACTS[1][1] === 'Thrive Academy' && s.sheets.SCHOOL_TOUCHPOINTS[1][2] === 'Thrive Academy', 'contact and touchpoint written to RAM HQ');
+
+  // Add a school; it opens, and families see it on the forms' school list.
+  await page.click('[data-staff-tab=schools]');
+  await page.click('#ws-add-school');
+  await page.waitForSelector('#ws-school-form');
+  await page.click('#ws-school-form [type=submit]');
+  ok((await page.textContent('#ws-school-form .ws-form-msg')).includes('school name'), 'the name is required');
+  await page.fill('#ws-school-form [name=School]', 'thrive academy'); await page.click('#ws-school-form [type=submit]');
+  await page.waitForFunction(() => /already/.test(document.querySelector('#ws-school-form .ws-form-msg').textContent), null, {timeout: 8000}).catch(() => {});
+  ok((await page.textContent('#ws-school-form .ws-form-msg')).includes('Thrive Academy is already on the list'), 'no duplicates');
+  await page.fill('#ws-school-form [name=School]', 'Central Middle School');
+  await page.fill('#ws-school-form [name="School District"]', 'Central Community School System'); await page.fill('#ws-school-form [name="School Parish"]', 'East Baton Rouge');
+  await page.selectOption('#ws-school-form [name="Partnership Status"]', 'Prospect'); await page.selectOption('#ws-school-form [name="Transportation Route"]', 'No');
+  await page.fill('#ws-school-form [name=Website]', 'centralmiddle.org');
+  await page.screenshot({path: `${SHOTS}/w6-add-school.png`, fullPage: false});
+  await page.click('#ws-school-form [type=submit]');
+  await page.waitForFunction(() => document.querySelector('#workspace-detail-content h2')?.textContent === 'Central Middle School' && document.querySelector('#ws-contact-form'), null, {timeout: 8000}).catch(() => {});
+  ok(await page.textContent('#workspace-detail-content h2') === 'Central Middle School', 'the new school opens');
+  ok((await page.textContent('#workspace-feedback')).includes('Central Middle School was added'), 'confirmation');
+  await page.click('#workspace-detail-close');
+  await page.fill('#schools-search', 'Central');
+  ok((await page.textContent('#schools-body')).includes('Central Middle School'), 'in the schools table');
+  s = await admin(); const SC = s.sheets.SCHOOLS, added = SC.find(r => r[0] === 'Central Middle School');
+  ok(added && /^SCH-\d+$/.test(added[SC[0].indexOf('School ID')]) && added[SC[0].indexOf('Website')] === 'https://centralmiddle.org', 'written to SCHOOLS with an ID: ' + (added || []).slice(0, 7));
+  const pub = await ctx.newPage();
+  await pub.goto(BASE + '#inquire'); await pub.waitForTimeout(800);
+  await pub.fill('[data-school-control="inquiry"] .school-search', 'Central Mid');
+  ok((await pub.textContent('[data-school-control="inquiry"] .school-suggestions')).includes('Central Middle School'), 'families see the new school on the forms');
+  await pub.close();
   await signOut();
 
   // 4. Admin: set and release a decision; the family is emailed.
@@ -119,10 +177,43 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.click('#ws-save');
   await page.waitForFunction(() => document.querySelector('#ws-student-msg')?.textContent === 'Saved.', null, {timeout: 8000}).catch(() => {});
   ok(await page.textContent('#ws-student-msg') === 'Saved.', 'Admin decision saved');
-  s = await admin(); M = s.sheets.MASTER;
-  ok(M[1][M[0].indexOf('Decision')] === 'Admitted' && M[1][M[0].indexOf('Current RAM Status')] === 'Admitted' && !!M[1][M[0].indexOf('Decision Date')], 'decision, status, and date in MASTER');
+  s = await admin(); M = s.sheets.MASTER; J = jordan(s.sheets);
+  ok(J[M[0].indexOf('Decision')] === 'Admitted' && J[M[0].indexOf('Current RAM Status')] === 'Admitted' && !!J[M[0].indexOf('Decision Date')], 'decision, status, and date in MASTER');
   ok(s.mails.slice(before).some(m => /decision/i.test(m.subject)), 'the family is emailed that a decision is ready');
   await page.click('#workspace-detail-close');
+
+  // Goals: the Admin sets them; progress shows against them.
+  await page.click('[data-staff-tab=overview]');
+  ok((await page.textContent('#ws-edit-goals')) === 'Set goals', 'Admins can set goals');
+  await page.click('#ws-edit-goals');
+  await page.fill('#ws-goals-form [name=referrals]', '300'); await page.fill('#ws-goals-form [name=prospects]', '1,200');
+  await page.fill('#ws-goals-form [name=applications]', 'many');
+  await page.click('#ws-goals-form [type=submit]');
+  await page.waitForFunction(() => /whole number/.test(document.querySelector('#ws-goals-form .ws-form-msg')?.textContent || ''), null, {timeout: 8000}).catch(() => {});
+  ok((await page.textContent('#ws-goals-form .ws-form-msg')).includes('whole number'), 'goals must be numbers');
+  await page.fill('#ws-goals-form [name=applications]', '150'); await page.fill('#ws-goals-form [name=fellows]', '100');
+  await page.click('#ws-goals-form [type=submit]');
+  await page.waitForSelector('.ws-meter', {timeout: 8000});
+  const meters = await page.$$eval('.ws-meter', ms => ms.map(m => m.querySelector('.ws-meter-figure strong').textContent + ' ' + m.querySelector('.ws-meter-figure span').textContent));
+  ok(meters.join(' | ') === '1 of 300 · <1% | 1 of 1,200 · <1% | 1 of 150 · <1% | 0 of 100 · 0%', 'progress toward each goal: ' + meters.join(' | '));
+  ok((await page.textContent('.ws-goals-note')).includes('Goals set by Forrest Middlebrook'), 'who set them');
+  s = await admin(); ok(s.sheets.GOALS && s.sheets.GOALS[1].slice(0, 5).join() === 'PY28,300,1200,150,100', 'saved on the GOALS tab: ' + (s.sheets.GOALS || [[]])[1]);
+  await page.hover('.ws-meter:nth-child(3)'); await page.waitForTimeout(250);
+  ok((await page.textContent('.ws-meter:nth-child(3) .ws-meter-tip')) === '149 to go', 'hover shows how many to go');
+  await page.screenshot({path: `${SHOTS}/w7-goals.png`, fullPage: false});
+
+  // A student who finishes onboarding moves to Fellows and counts toward that goal.
+  await admin({op: 'set', brycId: jordanId, header: 'Onboarding Status', value: 'Complete'});
+  await admin({op: 'set', brycId: jordanId, header: 'Current RAM Status', value: 'RAM Complete'});
+  await page.click('#ws-refresh');
+  await page.waitForFunction(() => /^Loaded/.test(document.querySelector('#ws-loaded').textContent), null, {timeout: 8000}).catch(() => {});
+  await page.waitForTimeout(500);
+  ok(await page.textContent('.ws-meter:nth-child(4) .ws-meter-figure strong') === '1', 'the Fellows goal counts Jordan');
+  await page.click('[data-staff-tab=fellows]');
+  ok((await page.textContent('#fellows-body')).includes('Jordan Sample'), 'Jordan is on the Fellows tab');
+  await page.click('[data-staff-tab=applications]');
+  ok((await page.textContent('#applications-body')).includes('Jordan Sample'), 'and still on Applications (everyone who applied)');
+  await page.screenshot({path: `${SHOTS}/w8-applications.png`, fullPage: false});
 
   // 5. Phone layout.
   await page.setViewportSize({width: 390, height: 844}); await page.click('[data-staff-tab=overview]'); await page.waitForTimeout(300);

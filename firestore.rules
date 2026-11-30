@@ -21,7 +21,7 @@ service cloud.firestore {
         && request.auth.token.email.lower().matches('.+@thebryc[.]org');
     }
 
-    // Listed and checked Active on the STAFF tab in RAM HQ.
+    // Listed and checked Active on the TEAM tab in RAM HQ.
     function activeStaff() {
       let access = /databases/$(database)/documents/staffAccess/$(request.auth.token.email.lower());
       return bryCGoogle() && exists(access) && get(access).data.active == true;
@@ -35,6 +35,11 @@ service cloud.firestore {
     // Staff can check their own access.
     match /staffAccess/{email} {
       allow get: if bryCGoogle() && request.auth.token.email.lower() == email;
+    }
+
+    // School names for the application's school list: anyone.
+    match /public/schools {
+      allow get: if true;
     }
 
     // The RAM Workspace: active staff only.
