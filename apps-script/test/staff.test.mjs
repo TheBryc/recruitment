@@ -144,29 +144,69 @@ test('the tab can be named TEAM, and the role Team', () => {
   assert.match(ana('load').error, /TEAM tab/, 'TEAM is used once it exists');
 });
 
-test('Admins set recruitment goals; the overview counts toward them', () => {
-  const id = applicant();
-  let goals = ana('load').goals;
-  assert.equal(goals.year, 'PY28', 'from the sheet name "PY28 RAM HQ"');
-  assert.deepEqual(goals.metrics.map(m => [m.label, m.count, m.goal]), [['Referrals', 0, null], ['Prospects', 0, null], ['Applications', 1, null], ['Fellows', 0, null]]);
-  assert.match(ana('saveGoals', {goals: {applications: 100}}).error, /Only RAM administrators/);
-  assert.match(admin('saveGoals', {goals: {applications: 'lots'}}).error, /whole number/);
-  assert.match(admin('saveGoals', {goals: {applications: '-5'}}).error, /whole number/);
-  const out = admin('saveGoals', {goals: {referrals: '300', prospects: '1,200', applications: 150, fellows: ''}});
+// A MASTER row from {header: value}.
+const addMaster = fields => sheets.MASTER.appendRow(HEADERS.MASTER.map(h => h in fields ? fields[h] : ''));
+
+test('funnel: each student\'s grade for the recruitment year (2027-2028) and campus', () => {
+  addMaster({'BRYC ID': 'PY28-0101', 'Fellow First Name': 'App', 'Program Year': '2027-2028', Grade: '9th grade', School: 'Thrive Academy', 'Application Date': '2026-11-02'});
+  addMaster({'BRYC ID': 'PY28-0102', 'Fellow First Name': 'Ref', Grade: '8th', School: 'Brusly High School', 'Referral Date': '2026-10-15'});
+  addMaster({'BRYC ID': 'PY28-0103', 'Fellow First Name': 'Summer', Grade: '9th grade', 'Inquiry Date': '2027-08-20'});
+  addMaster({'BRYC ID': 'PY28-0104', 'Fellow First Name': 'Late', 'Program Year': '2026-2027', Grade: '10th', 'Application Date': '2026-10-01'});
+  addMaster({'BRYC ID': 'PY28-0105', 'Fellow First Name': 'Senior', Grade: '12th', 'Referral Date': '2026-11-01'});
+  addMaster({'BRYC ID': 'PY28-0106', 'Fellow First Name': 'Sixth', Grade: '6th', 'Inquiry Date': '2027-03-01', School: 'thrive academy'});
+  const by = id => ana('load').students.find(s => s.id === id);
+  assert.equal(by('PY28-0101').recruitGrade, '9th', 'applications use the grade for their school year');
+  assert.equal(by('PY28-0102').recruitGrade, '9th', 'a referral this fall: current 8th grader is a 9th grader next year');
+  assert.equal(by('PY28-0103').recruitGrade, '9th', 'a form from August 2027 is already in the recruitment year');
+  assert.equal(by('PY28-0104').recruitGrade, '', 'applied for another school year');
+  assert.equal(by('PY28-0105').recruitGrade, '', 'a current senior has graduated by then');
+  assert.equal(by('PY28-0106').recruitGrade, '7th');
+  // Campus: the school's BRYC Campus, unless the student has their own.
+  assert.equal(by('PY28-0101').campus, 'Downtown'); assert.equal(by('PY28-0101').campusFrom, 'school');
+  assert.equal(by('PY28-0106').campus, 'Downtown', 'school names match regardless of capitals');
+  assert.equal(by('PY28-0102').campus, '', 'Brusly has no campus yet');
+  assert.match(ana('updateStudent', {brycId: 'PY28-0102', changes: {'BRYC Campus': 'Uptown'}}).error, /campus from the list/);
+  assert.equal(ana('updateStudent', {brycId: 'PY28-0102', changes: {'BRYC Campus': 'Airline'}}).ok, true);
+  assert.ok(sheets.MASTER.rows[0].includes('BRYC Campus'), 'MASTER gets the column the first time');
+  assert.equal(by('PY28-0102').campus, 'Airline'); assert.equal(by('PY28-0102').campusFrom, 'student');
+  ana('updateStudent', {brycId: 'PY28-0101', changes: {'BRYC Campus': 'Airline'}});
+  assert.equal(by('PY28-0101').campus, 'Airline', 'a student can differ from their school');
+  ana('updateStudent', {brycId: 'PY28-0101', changes: {'BRYC Campus': ''}});
+  assert.equal(by('PY28-0101').campus, 'Downtown', 'cleared: back to the school\'s campus');
+});
+
+test('Admins set seats and returning Fellows by grade and campus', () => {
+  // An older GOALS tab is upgraded, and its rows are ignored.
+  sheets.GOALS = new Sheet('GOALS', 95, ['Recruitment Year', 'Referrals', 'Prospects', 'Applications', 'Fellows', 'Updated', 'Updated By']);
+  sheets.GOALS.appendRow(['PY28', 300, 200, 150, 100, '', '']);
+  let f = ana('load').funnel;
+  assert.equal(f.year, 'PY28'); assert.equal(f.programYear, '2027-2028');
+  assert.deepEqual([...f.grades], ['7th', '8th', '9th', '10th', '11th', '12th']);
+  assert.deepEqual([...f.campuses], ['Downtown', 'Airline']);
+  assert.deepEqual({...f.targets}, {});
+  const targets = {'9th': {Downtown: {capacity: 50, returning: '10'}, Airline: {capacity: '50', returning: 23}}, '8th': {Downtown: {capacity: '25'}}};
+  assert.match(ana('saveGoals', {targets}).error, /Only RAM administrators/);
+  assert.match(admin('saveGoals', {targets: {'10th': {Airline: {capacity: 'many'}}}}).error, /10th grade Airline capacity as a whole number/);
+  assert.match(admin('saveGoals', {targets: {'10th': {Airline: {returning: -2}}}}).error, /whole number/);
+  const out = admin('saveGoals', {targets});
   assert.equal(out.ok, true, out.error);
-  assert.deepEqual(out.goals.metrics.map(m => m.goal), [300, 1200, 150, null]);
-  assert.equal(out.goals.updatedBy, 'Forrest Middlebrook');
-  assert.deepEqual(sheets.GOALS.rows[1].slice(0, 5), ['PY28', 300, 1200, 150, '']);
-  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Set goal').length, 3);
-  // Saving again updates the same row; one log line per change.
-  admin('saveGoals', {goals: {referrals: 300, prospects: 1200, applications: 175}});
-  assert.equal(sheets.GOALS.getLastRow(), 2);
-  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Set goal').length, 4);
-  // A student who finishes onboarding counts as a Fellow.
-  sheets.MASTER.set(2, HEADERS.MASTER.indexOf('Current RAM Status') + 1, 'RAM Complete');
-  assert.equal(ana('load').goals.metrics.find(m => m.key === 'fellows').count, 1);
-  assert.equal(ana('load').overview.fellows, 1);
-  assert.ok(id);
+  f = out.funnel;
+  assert.deepEqual({...f.targets['9th'].Downtown}, {capacity: 50, returning: 10});
+  assert.deepEqual({...f.targets['9th'].Airline}, {capacity: 50, returning: 23});
+  assert.deepEqual({...f.targets['8th'].Airline}, {capacity: 0, returning: 0});
+  assert.equal(f.updatedBy, 'Forrest Middlebrook');
+  const H = sheets.GOALS.rows[0], rowFor = g => sheets.GOALS.rows.find(r => r[H.indexOf('Grade')] === g);
+  assert.ok(H.includes('Grade') && H.includes('Airline Returning'), 'columns added to the older tab');
+  assert.equal(rowFor('9th')[H.indexOf('Downtown Capacity')], 50);
+  assert.equal(rowFor('7th'), undefined, 'grades left blank get no row');
+  const logged = () => sheets.STAFF_LOG.rows.filter(r => r[2] === 'Set goal').length;
+  assert.equal(logged(), 5, 'one line per number that changed');
+  admin('saveGoals', {targets});
+  assert.equal(logged(), 5, 'saving the same numbers changes nothing');
+  assert.equal(sheets.GOALS.rows.slice(1).filter(r => r[H.indexOf('Grade')]).length, 2);
+  admin('saveGoals', {targets: Object.assign({}, targets, {'9th': {Downtown: {capacity: 60, returning: 10}, Airline: {capacity: 50, returning: 23}}})});
+  assert.equal(rowFor('9th')[H.indexOf('Downtown Capacity')], 60);
+  assert.equal(logged(), 6);
 });
 
 test('adding a school: validated, numbered, formulas copied, and in the list right away', () => {

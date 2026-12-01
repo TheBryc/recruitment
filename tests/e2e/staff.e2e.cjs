@@ -69,7 +69,7 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok((await page.textContent('#auth-status')).includes('Ana Staff · Team'), 'shows who is signed in, with the role Team');
   ok(await page.textContent('#staff-heading') === 'Recruitment Overview', 'heading is capitalized');
   ok(await page.isVisible('#ws-goals') && !(await page.$('#ws-edit-goals')), 'goals show; only Admins can edit them');
-  ok((await page.textContent('#ws-goals')).includes('PY28 RECRUITMENT GOALS'), 'goals are for PY28');
+  ok((await page.textContent('#ws-goals')).includes('PY28 RECRUITMENT FUNNEL · 2027–2028'), 'the funnel is for PY28 (2027–2028)');
   const metric = async name => page.evaluate(n => [...document.querySelectorAll('.workspace-metric')].find(m => m.querySelector('span').textContent === n)?.querySelector('strong').textContent, name);
   ok(await metric('Applications') === '1' && await metric('Awaiting a decision') === '1', 'overview counts from RAM HQ');
   ok((await page.textContent('#workspace-priority-list')).includes('Review Application'), 'priorities show the next action');
@@ -182,33 +182,66 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok(s.mails.slice(before).some(m => /decision/i.test(m.subject)), 'the family is emailed that a decision is ready');
   await page.click('#workspace-detail-close');
 
-  // Goals: the Admin sets them; progress shows against them.
+  // Recruitment funnel: the Admin sets seats and returning Fellows by grade and campus.
   await page.click('[data-staff-tab=overview]');
+  // Jordan (applied, Thrive = Downtown), Riley (referred, Thrive), Sam (Get more info, Brusly = no campus): all 9th graders in 2027-2028.
+  const funnelRow = grade => page.$$eval('.ws-funnel-table tbody tr, .ws-funnel-table tfoot tr', (rows, g) => {
+    const r = rows.find(x => x.querySelector('th').textContent.trim() === g);
+    return r ? [...r.querySelectorAll('td')].map(td => td.textContent.trim()).join(' ') : '';
+  }, grade);
+  ok(await funnelRow('9th') === '0 0 0 0 0 3 1 1 0 – –', 'before goals, the pipeline counts show: ' + await funnelRow('9th'));
   ok((await page.textContent('#ws-edit-goals')) === 'Set goals', 'Admins can set goals');
   await page.click('#ws-edit-goals');
-  await page.fill('#ws-goals-form [name=referrals]', '300'); await page.fill('#ws-goals-form [name=prospects]', '1,200');
-  await page.fill('#ws-goals-form [name=applications]', 'many');
+  const cell = (g, c, k) => `#ws-goals-form [data-grade="${g}"][data-campus="${c}"][data-kind="${k}"]`;
+  await page.fill(cell('9th', 'Downtown', 'capacity'), '50'); await page.fill(cell('9th', 'Downtown', 'returning'), '10');
+  await page.fill(cell('9th', 'Airline', 'capacity'), '50'); await page.fill(cell('9th', 'Airline', 'returning'), 'x');
+  await page.fill(cell('8th', 'Downtown', 'capacity'), '25');
   await page.click('#ws-goals-form [type=submit]');
   await page.waitForFunction(() => /whole number/.test(document.querySelector('#ws-goals-form .ws-form-msg')?.textContent || ''), null, {timeout: 8000}).catch(() => {});
-  ok((await page.textContent('#ws-goals-form .ws-form-msg')).includes('whole number'), 'goals must be numbers');
-  await page.fill('#ws-goals-form [name=applications]', '150'); await page.fill('#ws-goals-form [name=fellows]', '100');
+  ok((await page.textContent('#ws-goals-form .ws-form-msg')).includes('9th grade Airline returning as a whole number'), 'numbers only: ' + await page.textContent('#ws-goals-form .ws-form-msg'));
+  await page.fill(cell('9th', 'Airline', 'returning'), '23');
+  ok(await page.textContent('#ws-goals-form [data-goal="9th"]') === '67' && await page.textContent('#ws-goals-form [data-total="goal"]') === '92', 'the goal updates as you type (seats minus returning)');
+  await page.screenshot({path: `${SHOTS}/w9-goals-edit.png`, fullPage: false});
   await page.click('#ws-goals-form [type=submit]');
-  await page.waitForSelector('.ws-meter', {timeout: 8000});
-  const meters = await page.$$eval('.ws-meter', ms => ms.map(m => m.querySelector('.ws-meter-figure strong').textContent + ' ' + m.querySelector('.ws-meter-figure span').textContent));
-  ok(meters.join(' | ') === '1 of 300 · <1% | 1 of 1,200 · <1% | 1 of 150 · <1% | 0 of 100 · 0%', 'progress toward each goal: ' + meters.join(' | '));
-  ok((await page.textContent('.ws-goals-note')).includes('Goals set by Forrest Middlebrook'), 'who set them');
-  s = await admin(); ok(s.sheets.GOALS && s.sheets.GOALS[1].slice(0, 5).join() === 'PY28,300,1200,150,100', 'saved on the GOALS tab: ' + (s.sheets.GOALS || [[]])[1]);
-  await page.hover('.ws-meter:nth-child(3)'); await page.waitForTimeout(250);
-  ok((await page.textContent('.ws-meter:nth-child(3) .ws-meter-tip')) === '149 to go', 'hover shows how many to go');
+  await page.waitForSelector('.ws-funnel-stats', {timeout: 8000});
+  ok(await funnelRow('9th') === '50 50 100 33 67 3 1 1 0 66 0%', '9th grade: seats, returning, goal, pipeline, apps needed, onboarding: ' + await funnelRow('9th'));
+  ok(await funnelRow('Total') === '75 50 125 33 92 3 1 1 0 91 0%', 'totals: ' + await funnelRow('Total'));
+  ok((await page.textContent('.ws-funnel-stats')).includes('91') && (await page.textContent('.ws-funnel-stats')).includes('0 of 92 new students'), 'apps needed and onboarding complete');
+  ok((await page.textContent('.ws-goals-note')).includes('1 student has no campus yet'), 'Sam has no campus yet');
+  ok((await page.textContent('.ws-goals-note')).includes('set by Forrest Middlebrook'), 'who set them');
+  s = await admin(); const GH = s.sheets.GOALS[0], g9 = s.sheets.GOALS.find(r => r[GH.indexOf('Grade')] === '9th');
+  ok(g9 && [g9[GH.indexOf('Downtown Capacity')], g9[GH.indexOf('Airline Capacity')], g9[GH.indexOf('Downtown Returning')], g9[GH.indexOf('Airline Returning')]].join() === '50,50,10,23', 'saved on the GOALS tab');
+  // Campus goals.
+  await page.click('[data-funnel-campus="Downtown"]');
+  ok(await funnelRow('9th') === '50 10 40 2 1 1 0 39 0%', 'Downtown: 9th grade goal 40, Jordan and Riley: ' + await funnelRow('9th'));
+  ok((await page.textContent('[data-funnel-campus="Airline"]')).includes('0 of 27 onboarded'), 'each campus shows its progress');
+  await page.click('[data-funnel-campus="all"]');
+  // A grade in the graph.
+  await page.click('.ws-grade[data-funnel-grade="9th"]');
+  ok((await page.textContent('.ws-funnel-chart-head')).includes('9th grade · all campuses'), 'clicking a grade shows it in the graph');
+  ok(await page.textContent('.ws-goal-mark span') === 'Goal 67', 'the graph marks the goal');
+  await page.hover('.ws-stage-bar:nth-of-type(2)'); await page.waitForTimeout(200);
   await page.screenshot({path: `${SHOTS}/w7-goals.png`, fullPage: false});
+  await page.click('#ws-funnel-all');
+  // Giving Sam a campus moves him into that campus's numbers.
+  await page.click('[data-staff-tab=prospects]');
+  await page.click('#prospects-body .ws-name:text("Sam Tate")');
+  await page.waitForSelector('#ws-campus', {timeout: 8000});
+  await page.selectOption('#ws-campus', 'Airline'); await page.click('#ws-save');
+  await page.waitForFunction(() => document.querySelector('#ws-student-msg')?.textContent === 'Saved.', null, {timeout: 8000}).catch(() => {});
+  ok((await page.textContent('#workspace-detail-content .ws-detail-muted')).includes('Airline campus'), 'Sam\'s campus saved');
+  await page.click('#workspace-detail-close'); await page.waitForTimeout(1200);
+  await page.click('[data-staff-tab=overview]'); await page.click('[data-funnel-campus="Airline"]');
+  ok((await funnelRow('9th')).startsWith('50 23 27 1 0'), 'Airline: Sam counts now: ' + await funnelRow('9th'));
+  await page.click('[data-funnel-campus="all"]');
 
-  // A student who finishes onboarding moves to Fellows and counts toward that goal.
+  // A student who finishes onboarding moves to Fellows and counts as onboarded.
   await admin({op: 'set', brycId: jordanId, header: 'Onboarding Status', value: 'Complete'});
   await admin({op: 'set', brycId: jordanId, header: 'Current RAM Status', value: 'RAM Complete'});
   await page.click('#ws-refresh');
   await page.waitForFunction(() => /^Loaded/.test(document.querySelector('#ws-loaded').textContent), null, {timeout: 8000}).catch(() => {});
   await page.waitForTimeout(500);
-  ok(await page.textContent('.ws-meter:nth-child(4) .ws-meter-figure strong') === '1', 'the Fellows goal counts Jordan');
+  ok((await funnelRow('9th')).endsWith('1 66 1%'), 'Jordan counts as onboarded: ' + await funnelRow('9th'));
   await page.click('[data-staff-tab=fellows]');
   ok((await page.textContent('#fellows-body')).includes('Jordan Sample'), 'Jordan is on the Fellows tab');
   await page.click('[data-staff-tab=applications]');

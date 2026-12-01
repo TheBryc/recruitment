@@ -764,29 +764,72 @@ label.locked input[type="radio"]{cursor:not-allowed}
 button.ws-pipeline{display:block;width:100%;border:0;background:none;padding:6px 8px;margin:6px -8px;border-radius:8px;font:inherit;color:inherit;text-align:left;cursor:pointer;width:calc(100% + 16px)}
 button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-goals{margin:10px 0 20px}
-.ws-goals .workspace-panel-head{margin-bottom:10px}
-.ws-meters{display:grid;gap:4px}
-.ws-meter{display:grid;grid-template-columns:minmax(150px,200px) minmax(0,1fr) minmax(120px,150px);align-items:center;gap:18px;padding:12px 8px;margin:0 -8px;border-radius:8px;position:relative;outline:none}
-.ws-meter:hover,.ws-meter:focus-visible{background:#faf6f7}
-.ws-meter:focus-visible{box-shadow:0 0 0 2px var(--pink)}
-.ws-meter-name strong{display:block;font-size:.95rem}
-.ws-meter-name small{display:block;font-size:.76rem;color:#75757a;margin-top:2px}
-.ws-meter-track{height:12px;border-radius:6px;background:var(--pink-soft);overflow:hidden}
-.ws-meter-track i{display:block;height:100%;background:var(--pink);border-radius:6px;min-width:0}
-.ws-meter.no-goal .ws-meter-track{background:#f0f0f2}
-.ws-meter-figure{text-align:right;line-height:1.2}
-.ws-meter-figure strong{font-size:1.35rem;font-weight:800}
-.ws-meter-figure span{display:block;font-size:.78rem;color:#5d5f66;margin-top:2px;font-variant-numeric:tabular-nums}
-.ws-meter-bar{position:relative}
-.ws-meter-tip{position:absolute;bottom:calc(100% + 8px);transform:translateX(-50%);background:#161616;color:#fff;font-size:.76rem;font-weight:700;padding:6px 10px;border-radius:6px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s;z-index:2}
-.ws-meter:hover .ws-meter-tip,.ws-meter:focus-visible .ws-meter-tip{opacity:1}
-.ws-goal-met{display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:.7rem;font-weight:800;color:#217448;background:#e3f5e9;border-radius:50px;padding:2px 8px;vertical-align:middle}
-.ws-goals-note{font-size:.78rem;color:#75757a;margin:12px 0 0}
-.ws-goals-form .ws-goals-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.ws-goals-form label{font-size:.8rem;font-weight:800;color:#55565c}
-.ws-goals-form label small{display:block;font-weight:400;color:#75757a;font-size:.72rem;margin-top:1px}
-.ws-goals-form input{display:block;width:100%;margin-top:6px;padding:10px 12px;border:1px solid #cfcfd5;border-radius:6px;font:inherit;font-weight:400}
+.ws-goals .workspace-panel-head{margin-bottom:16px}
+/* Recruitment funnel: campus switch, graph, stats, and the table by grade. */
+.ws-segmented{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.ws-segmented button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid #dcdce1;background:#fff;border-radius:9px;padding:9px 14px;font:inherit;color:var(--ink);cursor:pointer;text-align:left}
+.ws-segmented button strong{font-size:.88rem}.ws-segmented button small{font-size:.74rem;color:#6b6b72}
+.ws-segmented button:hover{border-color:#b9b9c0}
+.ws-segmented button[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:#fafafb}
+.ws-funnel-top{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:16px;margin-bottom:18px}
+.ws-funnel-chart{border:1px solid #ececef;border-radius:10px;padding:16px 18px}
+.ws-funnel-chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px}
+.ws-funnel-chart-head strong{display:block;font-size:.95rem}.ws-funnel-chart-head span{display:block;font-size:.78rem;color:#6b6b72;margin-top:2px}
+.ws-funnel-plot{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr) minmax(86px,110px);column-gap:14px;row-gap:12px;align-items:center}
+.ws-funnel-plot.has-goal{padding-top:22px}
+.ws-stage-name{grid-column:1}.ws-stage-name strong{display:block;font-size:.88rem}.ws-stage-name small{display:block;font-size:.72rem;color:#7b7b80;margin-top:1px;line-height:1.3}
+.ws-stage-bar{grid-column:2;position:relative;height:22px;border-radius:4px;outline:none}
+.ws-stage-bar i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:2px}
+.ws-stage-bar i.s1{background:#fda4b4}.ws-stage-bar i.s2{background:#fb7185}.ws-stage-bar i.s3{background:#e11d48}.ws-stage-bar i.s4{background:#9f1239}
+.ws-stage-bar:focus-visible{box-shadow:0 0 0 2px var(--ink)}
+.ws-stage-tip{position:absolute;left:0;bottom:calc(100% + 6px);background:#161616;color:#fff;font-size:.75rem;font-weight:700;padding:5px 9px;border-radius:6px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s;z-index:3}
+.ws-stage-bar:hover .ws-stage-tip,.ws-stage-bar:focus-visible .ws-stage-tip{opacity:1}
+.ws-stage-figure{grid-column:3;text-align:right;line-height:1.15}
+.ws-stage-figure strong{display:block;font-size:1.05rem}.ws-stage-figure span{display:block;font-size:.72rem;color:#5d5f66;font-variant-numeric:tabular-nums}
+.ws-funnel-plot .r1{grid-row:1}.ws-funnel-plot .r2{grid-row:2}.ws-funnel-plot .r3{grid-row:3}.ws-funnel-plot .r4{grid-row:4}
+.ws-goal-mark{grid-column:2;grid-row:1/span 4;position:relative;align-self:stretch;pointer-events:none;z-index:2}
+.ws-goal-mark i{position:absolute;top:-6px;bottom:-6px;border-left:2px dashed #161616}
+.ws-goal-mark span{position:absolute;top:-24px;transform:translateX(-50%);font-size:.72rem;font-weight:800;white-space:nowrap;background:#fff;padding:0 4px}
+.ws-funnel-stats{display:grid;gap:12px;align-content:start}
+.ws-stat{border:1px solid #ececef;border-radius:10px;padding:14px 16px}
+.ws-stat>span{display:block;font-size:.8rem;font-weight:800;color:#5c5c61}
+.ws-stat strong{display:block;font-size:2.2rem;line-height:1.1;margin:6px 0 4px}
+.ws-stat small{display:block;font-size:.75rem;color:#75757a;line-height:1.35}
+.ws-stat-meter,.ws-cell-meter i{display:block;height:6px;border-radius:3px;background:var(--pink-soft);overflow:hidden}
+.ws-stat-meter{margin-top:10px}.ws-stat-meter b,.ws-cell-meter b{display:block;height:100%;background:var(--pink);border-radius:3px}
+.ws-funnel-table{min-width:900px;font-variant-numeric:tabular-nums}
+.ws-funnel-table th,.ws-funnel-table td{padding:11px 12px;text-align:right;white-space:nowrap}
+.ws-funnel-table th:first-child,.ws-funnel-table td:first-child{text-align:left}
+.ws-funnel-table .ws-group-row th{background:#fff;color:#161616;font-size:.66rem;letter-spacing:.1em;padding-bottom:4px;text-align:center}
+.ws-funnel-table .g-start{border-left:1px solid #e6e6ea}
+.ws-funnel-table tbody tr:hover{background:#fbfbfc}
+.ws-funnel-table tr.chosen{background:#fff5f7}
+.ws-funnel-table .ws-total th,.ws-funnel-table .ws-total td{border-top:2px solid #161616;font-weight:800;background:#fafafb}
+.ws-grade{border:0;background:none;padding:0;font:inherit;font-weight:800;color:var(--ink);cursor:pointer;text-decoration:underline;text-decoration-color:#d4d4d8;text-underline-offset:3px}
+.ws-grade:hover,.ws-grade[aria-pressed="true"]{color:var(--pink-text);text-decoration-color:currentColor}
+.ws-cell-meter{display:grid;grid-template-columns:42px 70px;gap:8px;align-items:center;justify-content:end}
+.ws-cell-meter span{text-align:right}
+.ws-dash{color:#a0a0a6}
+.ws-goals-note{margin:12px 0 0}.ws-goals-note p{font-size:.78rem;color:#6b6b72;margin:0 0 4px;line-height:1.45}
+.ws-goals-help{font-size:.86rem;color:#55565c;margin:0 0 12px}
+.ws-goals-edit{min-width:640px}
+.ws-goals-edit input{width:72px;padding:7px 8px;border:1px solid #cfcfd5;border-radius:6px;font:inherit;text-align:right}
 .ws-goals-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
 .ws-goals-actions .ws-form-msg{margin:0}
-@media(max-width:850px){.ws-goals-form .ws-goals-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){.ws-meter{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}.ws-meter-bar{grid-column:1/-1;grid-row:2}.ws-add-school{width:100%}}
+@media(max-width:1090px){.ws-funnel-top{grid-template-columns:1fr}.ws-funnel-stats{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.ws-funnel-plot{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.ws-funnel-plot.has-goal{padding-top:0}.ws-stage-name{grid-column:1}.ws-stage-figure{grid-column:2}.ws-stage-bar{grid-column:1/-1;margin-bottom:8px}.ws-goal-mark{display:none}
+  .ws-stage-name.r1,.ws-stage-figure.r1{grid-row:1}.ws-stage-bar.r1{grid-row:2}.ws-stage-name.r2,.ws-stage-figure.r2{grid-row:3}.ws-stage-bar.r2{grid-row:4}
+  .ws-stage-name.r3,.ws-stage-figure.r3{grid-row:5}.ws-stage-bar.r3{grid-row:6}.ws-stage-name.r4,.ws-stage-figure.r4{grid-row:7}.ws-stage-bar.r4{grid-row:8}
+  .ws-funnel-stats{grid-template-columns:1fr}.ws-add-school{width:100%}.ws-segmented button{flex:1 1 140px}}
+
+.ws-funnel-table tbody th,.ws-funnel-table tfoot th{text-transform:none;letter-spacing:0;font-size:.9rem;color:var(--ink);background:transparent;font-weight:800}
+.ws-funnel-table thead tr:not(.ws-group-row) th{text-align:right}.ws-funnel-table thead tr:not(.ws-group-row) th:first-child{text-align:left}
+/* The funnel table fits the workspace at desktop widths: wrapping headers, tighter cells. */
+.ws-funnel-table{min-width:760px}
+.ws-funnel-table thead th{text-transform:none;letter-spacing:0;font-size:.72rem;white-space:normal;line-height:1.25;vertical-align:bottom;padding:10px 8px}
+.ws-funnel-table .ws-group-row th{text-transform:uppercase;letter-spacing:.1em;font-size:.64rem;padding:10px 8px 2px}
+.ws-funnel-table td,.ws-funnel-table tbody th,.ws-funnel-table tfoot th{padding:10px 8px}
+.ws-funnel-table td:last-child,.ws-funnel-table th:last-child{padding-right:14px}
+.ws-funnel-table tbody th:first-child,.ws-funnel-table tfoot th:first-child,.ws-funnel-table thead th:first-child{padding-left:14px}
+.ws-cell-meter{grid-template-columns:36px 46px;gap:6px}
+.ws-goals-edit input{width:64px}

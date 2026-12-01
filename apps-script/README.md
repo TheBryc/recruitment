@@ -127,13 +127,19 @@ The RAM Workspace is the team side of the site, at **Team sign-in** in the foote
 
 - **To add someone,** add a row with their `@thebryc.org` email, their name, and a role, then check **Active**. They can sign in right away.
 - **To remove access,** uncheck **Active**. They're turned away on their next click.
-- **Roles:** **Team** (or Staff, the earlier name) and **Admin** can update Application Status, Next Action, and RAM Notes, add schools and school contacts, and log touchpoints. Only **Admins** can set a **Decision**, check **Decision Released** (because releasing a decision emails the family), and set the recruitment goals.
+- **Roles:** **Team** (or Staff, the earlier name) and **Admin** can update Application Status, Next Action, RAM Notes, and a student's campus, add schools and school contacts, and log touchpoints. Only **Admins** can set a **Decision**, check **Decision Released** (because releasing a decision emails the family), and set the recruitment goals.
 
 Google sign-in alone shows no records. An account that isn't Active on the TEAM tab sees only the sign-in screen.
 
 **What's in it:** every student and school name opens that record.
 - **Recruitment Overview:**
-  - **Recruitment goals** for this RAM HQ's year (PY28 for "PY28 RAM HQ"): referrals, prospects (Get more info forms), applications, and Fellows (finished onboarding), each with a bar showing progress toward its goal. Admins click **Set goals** or **Edit goals**. Goals are saved on the **GOALS** tab (created the first time), and a blank goal is simply not tracked. Counts include everyone in this RAM HQ.
+  - **Recruitment funnel** for this RAM HQ's year (PY28 = 2027–2028), by grade, with a switch for All campuses, Downtown, and Airline:
+    - **Capacity** (seats at each campus) and **Returning** Fellows, which Admins enter with **Set goals** / **Edit goals**. They're saved on the **GOALS** tab, one row per grade. The **goal** for new students is seats minus returning Fellows.
+    - **Pipeline:** Prospects (everyone referred, who asked for info, or who applied), Applied, and Admitted.
+    - **Outcome:** Onboarded, **Apps needed** (goal minus applied), and **Onboarding complete** (onboarded ÷ goal).
+    - A **Where we are** graph shows each stage against the goal, for all grades or the grade you click.
+    - **Grades** are for the recruitment year: an application's grade for its school year, or for referrals and Get more info forms, the current grade moved ahead to 2027–2028. Students who applied for another school year aren't counted.
+    - **Campus** comes from the student's school (the BRYC Campus column on SCHOOLS), unless it's set on the student's record (a **BRYC Campus** column MASTER gets the first time). Students without a campus count only under All campuses.
   - Live counts, where students stand (click a status to see those students), top follow-ups, and recent activity.
 - **Prospects & Referrals:** students who were referred or filled out Get more info and haven't applied yet, with who referred them.
 - **Applications:** everyone who has applied, including students who later became Fellows. Filter by status, decision (including "decided, not released"), and school year.

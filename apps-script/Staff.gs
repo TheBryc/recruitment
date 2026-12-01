@@ -18,18 +18,19 @@ const STAFF = {
   headers: {
     TEAM: ['Email', 'Name', 'Role', 'Active', 'Added'],
     STAFF_LOG: ['Time', 'Staff', 'Action', 'Record', 'Field', 'Old Value', 'New Value'],
-    GOALS: ['Recruitment Year', 'Referrals', 'Prospects', 'Applications', 'Fellows', 'Updated', 'Updated By']
+    // One row per grade for each recruitment year. Goal = capacity - returning Fellows.
+    GOALS: ['Recruitment Year', 'Grade', 'Downtown Capacity', 'Airline Capacity', 'Downtown Returning', 'Airline Returning', 'Updated', 'Updated By']
   },
 
-  // Recruitment goals on the overview, in this order. Each counts everyone in
-  // this RAM HQ: referrals (Referral Date), prospects (Get more info, Inquiry
-  // Date), applications (Application Date), and Fellows (onboarding complete).
-  goals: [['referrals', 'Referrals'], ['prospects', 'Prospects'], ['applications', 'Applications'], ['fellows', 'Fellows']],
+  // The recruitment funnel on the overview: seats and returning Fellows by
+  // grade and campus (GOALS tab), against students in the pipeline.
+  grades: ['7th', '8th', '9th', '10th', '11th', '12th'],
   fellowStatuses: ['Matriculating', 'RAM Complete'],
+  maxSeats: 5000,
 
   // MASTER columns staff can change from the workspace. Decisions are Admin-only
   // because setting and releasing them emails the family.
-  editable: ['Application Status', 'Next Action', 'RAM Notes'],
+  editable: ['Application Status', 'Next Action', 'RAM Notes', 'BRYC Campus'],
   adminOnly: ['Decision', 'Decision Released'],
 
   contactsSheet: 'SCHOOL_CONTACTS',
@@ -104,12 +105,13 @@ function staffLoad(ss, staff) {
 // The whole workspace (also copied to Firebase as workspace/data).
 function workspaceData(ss) {
 
-  const students = masterRows(ss).map(studentSummary);
+  const context = summaryContext(ss);
+  const students = masterRows(ss).map(r => studentSummary(r, context));
   const lists = staffLists(ss);
   return {
     lists: lists,
     overview: overviewCounts(students, lists),
-    goals: goalsView(ss, students),
+    funnel: funnelTargets(ss, lists),
     students: students,
     followUps: followUps(ss, students),
     schools: schoolRows(ss)
@@ -154,7 +156,7 @@ function studentDetail(ss, id) {
   const history = readObjects(ss.getSheetByName(STAFF.logSheet)).filter(r => cleanValue(r.Record) === id)
     .slice(-15).reverse().map(r => ({ time: isoDate(r.Time), staff: cleanValue(r.Staff), field: cleanValue(r.Field), from: cleanValue(r['Old Value']), to: cleanValue(r['New Value']) }));
 
-  return Object.assign(studentSummary(values), {
+  return Object.assign(studentSummary(values, summaryContext(ss)), {
     record: display,
     application: latest(byId(CONFIG.forms.application.sheet)),
     inquiry: latest(byId(CONFIG.forms.inquiry.sheet)),
@@ -187,11 +189,13 @@ function staffUpdateStudent(ss, staff, payload) {
     if (field === 'Decision' && text && !lists.decision.includes(text)) throw new PortalError('Please choose a decision from the list.');
     if (field === 'Next Action' && text.length > 200) throw new PortalError('Please keep the next action under 200 characters.');
     if (field === 'RAM Notes' && text.length > STAFF.maxNote) throw new PortalError(`Please keep notes under ${STAFF.maxNote} characters.`);
+    if (field === 'BRYC Campus' && text && !campusName(text)) throw new PortalError('Please choose a campus from the list.');
     clean[field] = /^[=+\-@]/.test(text) ? "'" + text : text;
   });
 
   withLock(() => {
     const master = ss.getSheetByName(CONFIG.masterSheet);
+    if ('BRYC Campus' in clean) ensureHeader(master, 'BRYC Campus');
     const found = findMasterRecord(ss, id);
     if (!found) throw new PortalError('We could not find that student.');
     const headers = getHeaderMap(master), row = found.row;
@@ -331,29 +335,38 @@ function staffAddSchool(ss, staff, payload) {
 }
 
 
-// The recruitment goals on the overview (Admins only). Blank clears a goal.
+// The recruitment funnel's targets (Admins only): for each grade, seats and
+// returning Fellows at each campus. Blank counts as 0.
 function staffSaveGoals(ss, staff, payload) {
 
   if (!staff.admin) throw new PortalError('Only RAM administrators can change the goals.');
-  const year = recruitmentYear(ss), values = {};
-  STAFF.goals.forEach(([key, label]) => {
-    const raw = cleanValue((payload.goals || {})[key]).replace(/,/g, '');
-    if (raw === '') { values[label] = ''; return; }
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 1 || n > 100000) throw new PortalError(`Please enter the ${label.toLowerCase()} goal as a whole number, or leave it blank.`);
-    values[label] = n;
+  const year = recruitmentYear(ss), grades = staffLists(ss).grades, input = payload.targets || {};
+  const rows = grades.map(grade => {
+    const fields = { 'Recruitment Year': year, Grade: grade };
+    STAFF.campuses.forEach(campus => ['Capacity', 'Returning'].forEach(kind => {
+      const raw = cleanValue(((input[grade] || {})[campus] || {})[kind.toLowerCase()]).replace(/,/g, '');
+      const n = raw === '' ? 0 : Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > STAFF.maxSeats) {
+        throw new PortalError(`Please enter ${grade} grade ${campus} ${kind.toLowerCase()} as a whole number.`);
+      }
+      fields[`${campus} ${kind}`] = n;
+    }));
+    return fields;
   });
 
   withLock(() => {
     const sheet = portalSheetWith(ss, STAFF.goalsSheet, STAFF.headers.GOALS);
-    const found = findRow(sheet, 'Recruitment Year', year);
-    const before = found ? found.values : {};
+    ensureColumns(sheet, STAFF.headers.GOALS);
+    const existing = readRows(sheet);
     const now = new Date();
-    const fields = Object.assign({ 'Recruitment Year': year }, values, { Updated: now, 'Updated By': staff.name });
-    if (found) writeRow(sheet, found.row, fields); else appendByHeader(sheet, fields);
-    STAFF.goals.forEach(([, label]) => {
-      const was = isBlank(before[label]) ? '' : String(before[label]);
-      if (was !== String(values[label])) logStaffChange(ss, staff, 'Set goal', year, label + ' goal', was, values[label], now);
+    rows.forEach(fields => {
+      const found = existing.find(r => cleanValue(r.values['Recruitment Year']) === year && cleanValue(r.values.Grade) === fields.Grade);
+      const before = found ? found.values : {};
+      const changed = Object.keys(fields).filter(h => / (Capacity|Returning)$/.test(h) && Number(before[h] || 0) !== fields[h]);
+      if (!changed.length) return;
+      Object.assign(fields, { Updated: now, 'Updated By': staff.name });
+      if (found) writeRow(sheet, found.row, fields); else appendByHeader(sheet, fields);
+      changed.forEach(h => logStaffChange(ss, staff, 'Set goal', `${year} ${fields.Grade}`, h, before[h] || 0, fields[h], now));
     });
   });
 
@@ -392,12 +405,16 @@ function staffCompleteFollowUp(ss, staff, payload) {
    WHAT THE WORKSPACE SHOWS
    ========================================================= */
 
-function studentSummary(r) {
+// `context` is summaryContext(ss): each school's campus and the recruitment year.
+function studentSummary(r, context) {
 
+  const own = campusName(r['BRYC Campus']), fromSchool = context.schoolCampus[normalizeText(r.School)] || '';
   return {
     id: cleanValue(r['BRYC ID']),
     first: cleanValue(r['Fellow First Name']), last: cleanValue(r['Fellow Last Name']),
     year: cleanValue(r['Program Year']), grade: cleanValue(r.Grade), school: cleanValue(r.School),
+    // The funnel: the grade they'd be in for the recruitment year, and their campus.
+    recruitGrade: recruitGrade(r, context), campus: own || fromSchool, campusFrom: own ? 'student' : fromSchool ? 'school' : '',
     source: cleanValue(r['Recruitment Source']),
     guardian: [r['Guardian First Name'], r['Guardian Last Name']].map(cleanValue).filter(Boolean).join(' '),
     guardianPhone: cleanValue(r['Guardian Phone Number']), guardianEmail: cleanValue(r['Guardian Email']),
@@ -434,22 +451,75 @@ function overviewCounts(students, lists) {
 }
 
 
-// Goals for this RAM HQ's recruitment year (PY28 for "PY28 RAM HQ"), from the
-// GOALS tab, with how many students count toward each so far.
-function goalsView(ss, students) {
+// Seats and returning Fellows for each grade and campus this recruitment year
+// (GOALS tab). The workspace counts students against them (ram-workspace.js).
+function funnelTargets(ss, lists) {
 
-  const year = recruitmentYear(ss);
-  const row = readObjects(ss.getSheetByName(STAFF.goalsSheet)).find(r => cleanValue(r['Recruitment Year']) === year) || {};
-  const count = fn => students.filter(fn).length;
-  const actual = { referrals: count(s => s.referral), prospects: count(s => s.inquiry), applications: count(s => s.applied),
-    fellows: count(s => STAFF.fellowStatuses.includes(s.ramStatus)) };
-  return {
-    year: year, updated: isoDate(row.Updated), updatedBy: cleanValue(row['Updated By']),
-    metrics: STAFF.goals.map(([key, label]) => {
-      const goal = Number(row[label]);
-      return { key: key, label: label, count: actual[key], goal: Number.isInteger(goal) && goal > 0 ? goal : null };
-    })
-  };
+  const year = recruitmentYear(ss), targets = {};
+  let updated = '', updatedBy = '';
+  readObjects(ss.getSheetByName(STAFF.goalsSheet)).filter(r => cleanValue(r['Recruitment Year']) === year && cleanValue(r.Grade)).forEach(r => {
+    const grade = cleanValue(r.Grade);
+    targets[grade] = {};
+    STAFF.campuses.forEach(c => {
+      targets[grade][c] = { capacity: Number(r[c + ' Capacity']) || 0, returning: Number(r[c + ' Returning']) || 0 };
+    });
+    const when = isoDate(r.Updated);
+    if (when > updated) { updated = when; updatedBy = cleanValue(r['Updated By']); }
+  });
+  return { year: year, programYear: recruitmentProgramYear(ss), campuses: STAFF.campuses, grades: lists.grades,
+    targets: targets, updated: updated, updatedBy: updatedBy };
+}
+
+
+// What studentSummary needs from other tabs, read once.
+function summaryContext(ss) {
+
+  if (READ_MEMO && READ_MEMO.summaryContext) return READ_MEMO.summaryContext;
+  const schoolCampus = {};
+  schoolRows(ss).forEach(s => { const c = campusName(s.campus); if (c) schoolCampus[normalizeText(s.name)] = c; });
+  const programYear = recruitmentProgramYear(ss);
+  const context = { schoolCampus: schoolCampus, programYear: programYear, startYear: Number(programYear.slice(0, 4)) };
+  if (READ_MEMO) READ_MEMO.summaryContext = context;
+  return context;
+}
+
+
+// The grade a student would be in during the recruitment year (2027-2028 for
+// PY28), or '' if they don't count toward it. Applications record the grade for
+// their school year. Referral and Get more info forms record the current grade,
+// so it moves ahead one grade for each school year until the recruitment year.
+function recruitGrade(r, context) {
+
+  const n = Number((cleanValue(r.Grade).match(/\d{1,2}/) || [])[0]);
+  if (!n) return '';
+  const programYear = cleanValue(r['Program Year']);
+  let grade = n;
+  if (programYear) {
+    if (programYear.replace(/[–—]/g, '-') !== context.programYear) return '';
+  } else {
+    const first = [isoDate(r['Referral Date']), isoDate(r['Inquiry Date'])].filter(Boolean).sort()[0];
+    // School years start in August.
+    const schoolYear = first ? Number(first.slice(0, 4)) - (Number(first.slice(5, 7)) >= 8 ? 0 : 1) : context.startYear - 1;
+    grade = n + Math.max(0, context.startYear - schoolYear);
+  }
+  return grade >= 7 && grade <= 12 ? grade + 'th' : '';
+}
+
+
+// "downtown" -> "Downtown"; anything else -> ''.
+function campusName(value) {
+
+  const v = normalizeText(value);
+  return STAFF.campuses.find(c => c.toLowerCase() === v) || '';
+}
+
+
+// PY28 RAM HQ -> 2027-2028. Without a PY in the sheet name, the latest application year.
+function recruitmentProgramYear(ss) {
+
+  const m = String(ss.getName()).match(/\bPY\s?(\d{2})\b/i);
+  if (m) { const start = 2000 + Number(m[1]) - 1; return start + '-' + (start + 1); }
+  return PORTAL.applicationWindows.map(w => w.year).sort().pop();
 }
 
 
@@ -508,7 +578,8 @@ function staffLists(ss) {
     nextAction: column('Next Action'),
     contactTitles: STAFF.contactTitles, contactMethods: STAFF.contactMethods,
     touchpointTypes: STAFF.touchpointTypes, partnershipStatuses: STAFF.partnershipStatuses,
-    campuses: STAFF.campuses, programDays: STAFF.programDays
+    campuses: STAFF.campuses, programDays: STAFF.programDays,
+    grades: column('Grade').length ? column('Grade') : STAFF.grades
   };
 }
 

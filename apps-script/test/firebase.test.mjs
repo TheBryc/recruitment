@@ -200,11 +200,11 @@ test('the application\'s school list and the goals are in the copy, and follow t
   ctx.onMasterChange(edit(sheets.SCHOOLS, 5, 1));
   assert.ok(doc('public/schools').includes('Typed In School'), 'a school typed into SCHOOLS');
 
-  admin('saveGoals', {goals: {applications: 150}});
-  assert.equal(doc('workspace/data').goals.metrics.find(m => m.key === 'applications').goal, 150);
-  sheets.GOALS.set(2, 4, 200);   // typed into the GOALS tab
-  ctx.onMasterChange(edit(sheets.GOALS, 2, 4));
-  assert.equal(doc('workspace/data').goals.metrics.find(m => m.key === 'applications').goal, 200);
+  admin('saveGoals', {targets: {'9th': {Downtown: {capacity: 50, returning: 10}}}});
+  assert.equal(doc('workspace/data').funnel.targets['9th'].Downtown.capacity, 50);
+  sheets.GOALS.set(2, 3, 60);   // Downtown Capacity, typed into the GOALS tab
+  ctx.onMasterChange(edit(sheets.GOALS, 2, 3));
+  assert.equal(doc('workspace/data').funnel.targets['9th'].Downtown.capacity, 60);
 });
 
 test('students with their own account: their copy, then the parent/guardian\'s once they accept', () => {
