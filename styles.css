@@ -835,9 +835,6 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-goals-edit input{width:64px}
 .ws-stat small.ws-stat-pool{margin-top:8px;padding-top:8px;border-top:1px solid #f0f0f2;color:#55565c;font-weight:700}
 /* The year in session: year switch, seats-filled graph. */
-.ws-years{margin-bottom:10px}
-.ws-years button[aria-pressed="true"]{background:#161616;color:#fff;border-color:#161616;box-shadow:none}
-.ws-years button[aria-pressed="true"] small{color:#d4d4d8}
 .ws-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:.74rem;color:#55565c}
 .ws-legend span{display:inline-flex;align-items:center;gap:5px}
 .ws-legend i{display:inline-block;width:12px;height:12px;border-radius:3px}
@@ -854,3 +851,7 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-over{color:var(--pink-text);font-weight:800}
 .ws-note-warning{color:var(--pink-text)!important;font-weight:700}
 @media(max-width:600px){.ws-seat-plot{grid-template-columns:44px minmax(0,1fr)}.ws-seat-plot .ws-stage-figure{display:none}.ws-legend{margin-top:6px}}
+.ws-head-actions{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;justify-content:flex-end}
+.ws-year-pick{font-size:.75rem;font-weight:800;color:#585860}
+.ws-year-pick select{display:block;margin-top:5px;height:42px;min-width:250px;border:1px solid #d8d8dd;border-radius:6px;padding:8px 12px;background:#fff;font:inherit;font-size:.89rem;font-weight:600;color:var(--ink)}
+@media(max-width:600px){.ws-head-actions{width:100%;justify-content:space-between}.ws-year-pick{flex:1 1 100%}.ws-year-pick select{width:100%;min-width:0}}

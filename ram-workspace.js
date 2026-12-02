@@ -127,15 +127,16 @@ function funnelHead(editing) {
   const button = admin && !editing ? `<button class="workspace-text-button" id="ws-edit-goals" type="button">${hasGoals ? (session ? 'Edit seats' : 'Edit goals') : (session ? 'Set seats' : 'Set goals')}</button>` : '';
   const kicker = session ? `${f.year.toUpperCase()} · ${dashYear(f.programYear)} IN SESSION` : `${f.year.toUpperCase()} RECRUITMENT FUNNEL · ${dashYear(f.programYear)}`;
   const title = editing ? (session ? 'Seats' : 'Seats and returning Fellows') : (session ? 'Fellows now' : 'Progress to goal');
-  return `<div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(kicker)}</div><h3>${title}</h3></div>${button}</div>`;
+  return `<div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(kicker)}</div><h3>${title}</h3></div><div class="ws-head-actions">${editing ? '' : yearPicker()}${button}</div></div>`;
 }
 
-// 2027-2028 (recruiting) or 2026-2027 (in session, live from the Fellowship sheet).
-function yearSwitch() {
+// Which recruitment year: 2027-2028 (recruiting) or 2026-2027 (in session,
+// live from the Fellowship sheet).
+function yearPicker() {
   const s = data.inSession, r = data.funnel;
   if (!s) return '';
-  const button = (key, label, sub) => `<button type="button" data-funnel-year="${key}" aria-pressed="${funnelYear === key}"><strong>${esc(label)}</strong><small>${esc(sub)}</small></button>`;
-  return `<div class="ws-segmented ws-years" role="group" aria-label="School year">${button('recruit', dashYear(r.programYear), 'Recruiting')}${button('session', dashYear(s.programYear), s.fellows ? `In session · ${num(s.fellows.total)} Fellows` : 'In session')}</div>`;
+  const option = (key, text) => `<option value="${key}"${funnelYear === key ? ' selected' : ''}>${esc(text)}</option>`;
+  return `<label class="ws-year-pick">Recruitment year<select id="ws-funnel-year">${option('recruit', `${dashYear(r.programYear)} · Recruiting`)}${option('session', `${dashYear(s.programYear)} · In session${s.fellows ? ` (${num(s.fellows.total)} Fellows)` : ''}`)}</select></label>`;
 }
 
 function renderGoals() {
@@ -157,7 +158,7 @@ function renderGoals() {
     return `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}"><strong>${c === 'all' ? 'All campuses' : esc(c)}</strong><small>${t.goal ? `${num(t.onboarded)} of ${num(t.goal)} onboarded` : `${num(t.onboarded)} onboarded`}</small></button>`;
   }).join('');
 
-  box.innerHTML = funnelHead(false) + yearSwitch()
+  box.innerHTML = funnelHead(false)
     + `<div class="ws-segmented" role="group" aria-label="Campus">${campuses}</div>`
     + `<div class="ws-funnel-top">${funnelChart(focus, where)}${funnelStats(focus)}</div>`
     + funnelTable(rows, total) + funnelNotes();
@@ -197,7 +198,7 @@ function renderSession() {
     const t = sessionTotal(s.grades.map(g => sessionRow(g, c)));
     return `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}"><strong>${c === 'all' ? 'All campuses' : esc(c)}</strong><small>${num(t.fellows)} Fellow${t.fellows === 1 ? '' : 's'}${t.seats ? ` · ${num(t.open)} open` : ''}</small></button>`;
   }).join('');
-  box.innerHTML = funnelHead(false) + yearSwitch()
+  box.innerHTML = funnelHead(false)
     + `<div class="ws-segmented" role="group" aria-label="Campus">${campuses}</div>`
     + (s.fellows ? `<div class="ws-funnel-top">${sessionChart(rows)}${sessionStats(total)}</div>` : '')
     + sessionTable(rows, total) + sessionNotes();
@@ -227,8 +228,8 @@ function sessionChart(rows) {
 function sessionStats(t) {
   const full = t.seats ? Math.round(t.fellows / t.seats * 100) : null, met = pctOf(t.fresh, t.goal);
   return `<div class="ws-funnel-stats">
-    <div class="ws-stat"><span>Open seats</span><strong>${t.seats ? num(t.open) : '–'}</strong><small>${t.seats ? `${num(t.fellows)} Fellows in ${num(t.seats)} seats (${full}% full)${t.over ? `. ${num(t.over)} over capacity in some grades.` : ''}` : 'Set seats to see this'}</small></div>
-    <div class="ws-stat"><span>New-student goal</span><strong>${t.goal ? met + '%' : '–'}</strong><small>${t.goal ? `${num(t.fresh)} new Fellows of ${num(t.goal)} (seats minus returning)` : `${num(t.fresh)} new Fellows`}</small>${t.goal ? `<i class="ws-stat-meter"><b style="width:${Math.min(100, met)}%"></b></i>` : ''}</div>
+    <div class="ws-stat"><span>Open seats</span><strong>${t.seats ? num(t.open) : '–'}</strong><small>${t.seats ? `${num(t.fellows)} Fellow${t.fellows === 1 ? '' : 's'} in ${num(t.seats)} seats (${full}% full)${t.over ? `. ${num(t.over)} over capacity in some grades.` : ''}` : 'Set seats to see this'}</small></div>
+    <div class="ws-stat"><span>New-student goal</span><strong>${t.goal ? met + '%' : '–'}</strong><small>${num(t.fresh)} new Fellow${t.fresh === 1 ? '' : 's'}${t.goal ? ` of ${num(t.goal)} (seats minus returning)` : ''}</small>${t.goal ? `<i class="ws-stat-meter"><b style="width:${Math.min(100, met)}%"></b></i>` : ''}</div>
   </div>`;
 }
 
@@ -715,11 +716,16 @@ function renderSchool(s) {
 
 /* ---------- events ---------- */
 
+document.addEventListener('change', e => {
+  if (e.target.id !== 'ws-funnel-year' || !data) return;
+  funnelYear = e.target.value; funnelGrade = ''; renderGoals();
+  $('#ws-funnel-year')?.focus();
+});
+
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-year],[data-funnel-campus],[data-funnel-grade],#ws-funnel-all,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],#ws-funnel-all,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
   if (!t || !t.closest('#staff') || !data) return;
-  if (t.dataset.funnelYear) { funnelYear = t.dataset.funnelYear; funnelGrade = ''; renderGoals(); }
-  else if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
+  if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
   else if (t.dataset.funnelGrade) { funnelGrade = funnelGrade === t.dataset.funnelGrade ? '' : t.dataset.funnelGrade; renderGoals(); }
   else if (t.id === 'ws-funnel-all') { funnelGrade = ''; renderGoals(); }
   else if (t.id === 'ws-add-school') openAddSchool();
