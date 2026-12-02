@@ -132,7 +132,7 @@ test('schools: add contacts (one primary), log touchpoints, and complete school 
   assert.equal(follow.school, 'Thrive Academy'); assert.equal(follow.action, 'Send flyers');
   assert.match(ana('completeFollowUp', {kind: 'school', row: follow.row, school: 'Brusly High School'}).error, /could not find/, 'row and school must match');
   out = ana('completeFollowUp', {kind: 'school', row: follow.row, school: 'Thrive Academy'});
-  assert.equal(out.followUps.some(f => f.kind === 'school'), false);
+  assert.equal(out.followUps.find(f => f.kind === 'school').progress, 'Complete', 'listed as complete, not removed');
   assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(follow.row, 10), true);
 });
 
@@ -231,4 +231,63 @@ test('adding a school: validated, numbered, formulas copied, and in the list rig
   assert.equal(sheets.STAFF_LOG.rows.at(-1)[2], 'Add school');
   // The new school takes contacts like any other.
   assert.equal(ana('addContact', {contact: {School: 'Central Middle School', 'First Name': 'Lee', 'Last Name': 'Park', Email: 'lee@central.org'}}).ok, true);
+});
+
+test('update many applications\' status at once, with the same family emails', () => {
+  const id = applicant();
+  addMaster({'BRYC ID': 'PY28-0201', 'Fellow First Name': 'Two', 'Program Year': '2027-2028', Grade: '9th', 'Application Date': '2026-11-02', 'Application Status': 'Submitted'});
+  addMaster({'BRYC ID': 'PY28-0202', 'Fellow First Name': 'Three', 'Program Year': '2027-2028', Grade: '10th', 'Application Date': '2026-11-03', 'Application Status': 'Under review'});
+  assert.match(ana('updateStudents', {brycIds: [id], changes: {Decision: 'Admitted'}}).error, /Only the application status/);
+  assert.match(ana('updateStudents', {brycIds: [id], changes: {'Application Status': 'Lost'}}).error, /from the list/);
+  assert.match(ana('updateStudents', {brycIds: [], changes: {'Application Status': 'Under review'}}).error, /at least one/);
+  const before = mails.length;
+  const out = ana('updateStudents', {brycIds: [id, 'PY28-0201', 'PY28-0202', 'PY28-9999'], changes: {'Application Status': 'Under review'}});
+  assert.equal(out.ok, true, out.error);
+  assert.deepEqual([out.updated, out.unchanged, out.notFound], [2, 1, 1]);
+  const status = row => sheets.MASTER.cell(row, HEADERS.MASTER.indexOf('Application Status') + 1);
+  assert.deepEqual([status(2), status(3), status(4)], ['Under review', 'Under review', 'Under review']);
+  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Update students').length, 2, 'each change logged');
+  assert.equal(mails.length, before + 1, 'Jordan\'s family is told the application is under review (the others have no household)');
+  assert.match(mails.at(-1).subject, /under review/);
+  assert.equal(out.students.find(s => s.id === id).appStatus, 'Under review', 'the workspace reloads with the change');
+});
+
+test('follow-ups: needs follow-up, in progress, and complete', () => {
+  const id = applicant();
+  let f = ana('load').followUps.find(x => x.id === id);
+  assert.equal(f.action, 'Review Application'); assert.equal(f.progress, 'Needs follow-up');
+  assert.match(ana('setFollowUp', {kind: 'student', brycId: id, status: 'Waiting'}).error, /from the list/);
+  let out = ana('setFollowUp', {kind: 'student', brycId: id, status: 'In progress'});
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.followUps.find(x => x.id === id).progress, 'In progress');
+  assert.ok(sheets.MASTER.rows[0].includes('Follow-up Status'), 'MASTER gets the columns the first time');
+  out = ana('setFollowUp', {kind: 'student', brycId: id, status: 'Complete'});
+  assert.equal(out.followUps.find(x => x.id === id).progress, 'Complete', 'an automatic next step stays, marked complete');
+  // A new next step needs follow-up; the completed one stays listed as Complete.
+  admin('updateStudent', {brycId: id, changes: {Decision: 'Admitted'}});
+  const items = ana('load').followUps.filter(x => x.id === id);
+  assert.deepEqual(items.map(x => [x.action, x.progress]), [['Follow Up on Onboarding', 'Needs follow-up'], ['Review Application', 'Complete']]);
+  assert.equal(items[1].history, true);
+  // A typed next step is cleared once complete, so the automatic one returns.
+  ana('updateStudent', {brycId: id, changes: {'Next Action': 'Call Casey'}});
+  out = ana('setFollowUp', {kind: 'student', brycId: id, status: 'Complete'});
+  assert.equal(master('Next Action'), 'Follow Up on Onboarding');
+  assert.deepEqual(out.followUps.filter(x => x.id === id).map(x => [x.action, x.progress]), [['Follow Up on Onboarding', 'Needs follow-up'], ['Call Casey', 'Complete']]);
+  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Follow-up').length, 3);
+});
+
+test('school follow-ups: in progress, then complete (checks Follow-up Done)', () => {
+  ana('logTouchpoint', {touchpoint: {School: 'Thrive Academy', Type: 'Call', Summary: 'Left a message', 'Next Step': 'Call back', 'Follow-up Date': '2027-03-05'}});
+  let f = ana('load').followUps.find(x => x.kind === 'school');
+  assert.equal(f.progress, 'Needs follow-up');
+  assert.match(ana('setFollowUp', {kind: 'school', row: f.row, school: 'Brusly High School', status: 'Complete'}).error, /could not find/);
+  let out = ana('setFollowUp', {kind: 'school', row: f.row, school: 'Thrive Academy', status: 'In progress'});
+  assert.equal(out.followUps.find(x => x.kind === 'school').progress, 'In progress');
+  const H = sheets.SCHOOL_TOUCHPOINTS.rows[0];
+  assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(f.row, H.indexOf('Follow-up Done') + 1), false);
+  out = ana('setFollowUp', {kind: 'school', row: f.row, school: 'Thrive Academy', status: 'Complete'});
+  assert.equal(out.followUps.find(x => x.kind === 'school').progress, 'Complete');
+  assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(f.row, H.indexOf('Follow-up Done') + 1), true, 'the sheet\'s Next Follow-up formula skips it');
+  out = ana('setFollowUp', {kind: 'school', row: f.row, school: 'Thrive Academy', status: 'Needs follow-up'});
+  assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(f.row, H.indexOf('Follow-up Done') + 1), false, 'reopened');
 });

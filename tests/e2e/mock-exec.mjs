@@ -62,6 +62,18 @@ http.createServer((req, res) => {
         if (a.op === 'clock') vm.runInContext(`PORTAL.clock = ${JSON.stringify(a.value)}`, env.ctx);
         if (a.op === 'school') env.sheets.SCHOOLS.appendRow(a.row);
         if (a.op === 'delay') execDelay = a.value;
+        // More families apply (for bulk updates): a.count submitted applications, processed.
+        if (a.op === 'apply') for (let i = 0; i < a.count; i++) {
+          const tok = Buffer.from(JSON.stringify({uid: 'uid-bulk' + i, email: `bulk${i}@example.com`, verified: true})).toString('base64');
+          const call = body => env.ctx.doPost({postData: {contents: JSON.stringify(Object.assign({idToken: tok}, body))}}).body;
+          call({action: 'saveHousehold', fields: {'Guardian First Name': 'Pat' + i, 'Guardian Last Name': 'Family', 'Guardian Relationship': 'Mother', 'Guardian Phone': '2255550100',
+            'Guardian Email': `bulk${i}@example.com`, 'Street Address': '1 Main St', 'City': 'Baton Rouge', 'State': 'LA', 'ZIP Code': '70802'}});
+          const {studentKey} = call({action: 'saveDraft', answers: {studentFirst: 'Kid' + i}, fields: {'Student First Name': 'Kid' + i, 'Student Last Name': 'Family'}});
+          call({action: 'submitApplication', studentKey, fields: {'Program Year': '2027-2028', 'Student First Name': 'Kid' + i, 'Student Last Name': 'Family', 'Current Grade': '9th grade',
+            'Grade in Program Year': '10th grade', 'School': 'Thrive Academy', 'Guardian First Name': 'Pat' + i, 'Guardian Last Name': 'Family', 'Guardian Relationship': 'Mother',
+            'Guardian Phone': '2255550100', 'Guardian Email': `bulk${i}@example.com`, 'Student Signature': 'Kid Family', 'Guardian Signature': 'Pat Family'}});
+          env.ctx.processPending();
+        }
         // A Fellow is dismissed: off the Master Fellow List (and past the short cache).
         if (a.op === 'dismiss') { const i = fellowList.rows.findIndex(r => r[0] === a.first); if (i > 0) fellowList.deleteRow(i + 1);
           [...env.cache.keys()].filter(k => k.startsWith('fellows-now:')).forEach(k => env.cache.delete(k)); }
