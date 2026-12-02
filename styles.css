@@ -855,3 +855,8 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-year-pick{font-size:.75rem;font-weight:800;color:#585860}
 .ws-year-pick select{display:block;margin-top:5px;height:42px;min-width:250px;border:1px solid #d8d8dd;border-radius:6px;padding:8px 12px;background:#fff;font:inherit;font-size:.89rem;font-weight:600;color:var(--ink)}
 @media(max-width:600px){.ws-head-actions{width:100%;justify-content:space-between}.ws-year-pick{flex:1 1 100%}.ws-year-pick select{width:100%;min-width:0}}
+/* The goals section hides and shows. */
+.ws-collapse{display:inline-flex;align-items:center;gap:6px;border:1px solid #d8d8dd;background:#fff;border-radius:6px;height:42px;padding:0 14px;font:inherit;font-size:.82rem;font-weight:800;color:var(--ink);cursor:pointer}
+.ws-collapse:hover{border-color:#b9b9c0}
+.ws-funnel-summary{margin:6px 0 0;font-size:.86rem;color:#55565c;font-weight:600}
+#ws-goals:has(.ws-funnel-body[hidden]) .workspace-panel-head{margin-bottom:0}
