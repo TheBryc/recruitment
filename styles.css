@@ -833,3 +833,4 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-funnel-table tbody th:first-child,.ws-funnel-table tfoot th:first-child,.ws-funnel-table thead th:first-child{padding-left:14px}
 .ws-cell-meter{grid-template-columns:36px 46px;gap:6px}
 .ws-goals-edit input{width:64px}
+.ws-stat small.ws-stat-pool{margin-top:8px;padding-top:8px;border-top:1px solid #f0f0f2;color:#55565c;font-weight:700}
