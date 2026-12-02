@@ -10,7 +10,7 @@ let data = null, api = null, drawerReturn = null, current = null, readCopy = nul
 
 const PAGES = {
   overview: ['Recruitment Overview', 'Progress toward this year\'s goals, where every student stands, and what needs attention.'],
-  prospects: ['Prospects & Referrals', 'Students who were referred or asked for more information, and haven\'t applied yet.'],
+  prospects: ['Prospects & Referrals', 'Students who were referred or asked for more information and haven\'t applied yet. Once they apply, they move to Applications.'],
   applications: ['Applications', 'Everyone who has applied. Review applications, update their status, and record decisions.'],
   fellows: ['Fellows', 'Students who finished onboarding.'],
   followups: ['Follow-ups', 'Next steps for students and schools.'],
@@ -96,7 +96,7 @@ const schoolLink = name => `<button class="ws-name" data-open-school="${esc(name
 // students; the pipeline counts come from MASTER (Staff.gs works out each
 // student's grade for the recruitment year and their campus).
 let funnelCampus = 'all', funnelGrade = '';
-const STAGES = [['prospects', 'Prospects', 'Referred, asked for info, or applied'], ['applied', 'Applied', 'Submitted an application'],
+const STAGES = [['prospects', 'Prospects this year', 'Referred, asked for info, or applied'], ['applied', 'Applied', 'Submitted an application'],
   ['admitted', 'Admitted', 'Offered a spot'], ['onboarded', 'Onboarded', 'Finished onboarding']];
 const sum = list => list.reduce((a, b) => a + (Number(b) || 0), 0);
 const num = n => (Number(n) || 0).toLocaleString('en-US');
@@ -108,7 +108,7 @@ function funnelRow(grade, campus) {
   const seats = c => Number(t[c]?.capacity) || 0, back = c => Number(t[c]?.returning) || 0;
   const list = data.students.filter(s => s.recruitGrade === grade && (campus === 'all' || s.campus === campus));
   const r = {grade, capacity: Object.fromEntries(f.campuses.map(c => [c, seats(c)])), seats: sum(camps.map(seats)), returning: sum(camps.map(back)),
-    goal: sum(camps.map(c => Math.max(0, seats(c) - back(c)))), prospects: list.length, applied: list.filter(s => s.applied).length,
+    goal: sum(camps.map(c => Math.max(0, seats(c) - back(c)))), prospects: list.length, open: list.filter(s => !s.applied).length, applied: list.filter(s => s.applied).length,
     admitted: list.filter(s => /^admitted$/i.test(s.decision)).length, onboarded: list.filter(s => FELLOW_STATUSES.includes(s.ramStatus)).length};
   r.needed = Math.max(0, r.goal - r.applied);
   return r;
@@ -117,7 +117,7 @@ function funnelRow(grade, campus) {
 function funnelTotal(rows) {
   const t = {grade: 'Total', capacity: {}};
   data.funnel.campuses.forEach(c => { t.capacity[c] = sum(rows.map(r => r.capacity[c])); });
-  ['seats', 'returning', 'goal', 'prospects', 'applied', 'admitted', 'onboarded', 'needed'].forEach(k => { t[k] = sum(rows.map(r => r[k])); });
+  ['seats', 'returning', 'goal', 'prospects', 'open', 'applied', 'admitted', 'onboarded', 'needed'].forEach(k => { t[k] = sum(rows.map(r => r[k])); });
   return t;
 }
 
@@ -156,10 +156,11 @@ function funnelChart(r, where) {
   const at = n => (n / max * 100).toFixed(1) + '%';
   const rows = STAGES.map(([k, name, note], i) => {
     const n = r[k], share = pctOf(n, r.goal);
-    const said = `${name}: ${n}${r.goal ? `, ${share} percent of the goal of ${r.goal}` : ''}`;
+    const waiting = k === 'prospects' ? `${num(r.open)} haven't applied` : '';
+    const said = `${name}: ${n}${r.goal ? `, ${share} percent of the goal of ${r.goal}` : ''}${waiting ? '. ' + waiting : ''}`;
     return `<div class="ws-stage-name r${i + 1}"><strong>${name}</strong><small>${note}</small></div>
-      <div class="ws-stage-bar r${i + 1}" tabindex="0" role="img" aria-label="${esc(said)}"><i class="s${i + 1}" style="width:${at(n)}"></i><span class="ws-stage-tip" aria-hidden="true">${num(n)}${r.goal ? ` · ${share}% of goal` : ''}</span></div>
-      <div class="ws-stage-figure r${i + 1}"><strong>${num(n)}</strong>${r.goal ? `<span>${share}% of goal</span>` : ''}</div>`;
+      <div class="ws-stage-bar r${i + 1}" tabindex="0" role="img" aria-label="${esc(said)}"><i class="s${i + 1}" style="width:${at(n)}"></i><span class="ws-stage-tip" aria-hidden="true">${num(n)}${r.goal ? ` · ${share}% of goal` : ''}${waiting ? ' · ' + waiting : ''}</span></div>
+      <div class="ws-stage-figure r${i + 1}"><strong>${num(n)}</strong>${waiting ? `<span>${waiting}</span>` : r.goal ? `<span>${share}% of goal</span>` : ''}</div>`;
   }).join('');
   const goal = r.goal ? `<div class="ws-goal-mark" aria-hidden="true"><i style="left:${at(r.goal)}"></i><span style="left:${at(r.goal)}">Goal ${num(r.goal)}</span></div>` : '';
   return `<div class="ws-funnel-chart"><div class="ws-funnel-chart-head"><div><strong>Where we are</strong><span>${esc(where)}</span></div>${funnelGrade ? '<button class="workspace-text-button" id="ws-funnel-all" type="button">Show all grades</button>' : ''}</div>
@@ -169,7 +170,7 @@ function funnelChart(r, where) {
 function funnelStats(r) {
   const done = pctOf(r.onboarded, r.goal);
   return `<div class="ws-funnel-stats">
-    <div class="ws-stat"><span>Apps needed</span><strong>${r.goal ? num(r.needed) : '–'}</strong><small>${r.goal ? (r.needed ? `More applications to reach the goal of ${num(r.goal)}` : `Applications have reached the goal of ${num(r.goal)}`) : 'Set goals to see this'}</small></div>
+    <div class="ws-stat"><span>Apps needed</span><strong>${r.goal ? num(r.needed) : '–'}</strong><small>${r.goal ? (r.needed ? `More applications to reach the goal of ${num(r.goal)}` : `Applications have reached the goal of ${num(r.goal)}`) : 'Set goals to see this'}</small><small class="ws-stat-pool">${num(r.open)} prospect${r.open === 1 ? ' hasn\'t' : 's haven\'t'} applied yet</small></div>
     <div class="ws-stat"><span>Onboarding complete</span><strong>${r.goal ? done + '%' : '–'}</strong><small>${r.goal ? `${num(r.onboarded)} of ${num(r.goal)} new students` : `${num(r.onboarded)} onboarded so far`}</small>${r.goal ? `<i class="ws-stat-meter"><b style="width:${Math.min(100, done)}%"></b></i>` : ''}</div>
   </div>`;
 }
@@ -180,18 +181,18 @@ function funnelTable(rows, total) {
   const pctCell = r => r.goal ? `<div class="ws-cell-meter"><span>${pctOf(r.onboarded, r.goal)}%</span><i><b style="width:${Math.min(100, pctOf(r.onboarded, r.goal))}%"></b></i></div>` : '<span class="ws-dash">–</span>';
   const cells = r => capacity.map(([, get], i) => `<td class="${i === 0 ? 'g-start' : ''}">${num(get(r))}</td>`).join('')
     + `<td class="g-start">${num(r.returning)}</td><td><strong>${num(r.goal)}</strong></td>`
-    + `<td class="g-start">${num(r.prospects)}</td><td>${num(r.applied)}</td><td>${num(r.admitted)}</td>`
+    + `<td class="g-start">${num(r.prospects)}</td><td>${num(r.open)}</td><td>${num(r.applied)}</td><td>${num(r.admitted)}</td>`
     + `<td class="g-start">${num(r.onboarded)}</td><td>${r.goal ? num(r.needed) : '<span class="ws-dash">–</span>'}</td><td class="ws-pct">${pctCell(r)}</td>`;
   const body = rows.map(r => `<tr class="${r.grade === funnelGrade ? 'chosen' : ''}"><th scope="row"><button class="ws-grade" data-funnel-grade="${esc(r.grade)}" aria-pressed="${r.grade === funnelGrade}" type="button" title="Show ${esc(r.grade)} grade in the graph">${esc(r.grade)}</button></th>${cells(r)}</tr>`).join('');
   return `<div class="workspace-table-wrap ws-funnel-wrap"><table class="workspace-table ws-funnel-table">
-    <thead><tr class="ws-group-row"><th></th><th class="g-start" colspan="${capacity.length}">Capacity</th><th class="g-start" colspan="2">Goal</th><th class="g-start" colspan="3">Pipeline</th><th class="g-start" colspan="3">Outcome</th></tr>
-    <tr><th>Grade</th>${capacity.map(([label], i) => `<th class="${i === 0 ? 'g-start' : ''}">${esc(label)}</th>`).join('')}<th class="g-start">Returning</th><th>New students</th><th class="g-start">Prospects</th><th>Applied</th><th>Admitted</th><th class="g-start">Onboarded</th><th>Apps needed</th><th>Onboarding complete</th></tr></thead>
+    <thead><tr class="ws-group-row"><th></th><th class="g-start" colspan="${capacity.length}">Capacity</th><th class="g-start" colspan="2">Goal</th><th class="g-start" colspan="4">Pipeline</th><th class="g-start" colspan="3">Outcome</th></tr>
+    <tr><th>Grade</th>${capacity.map(([label], i) => `<th class="${i === 0 ? 'g-start' : ''}">${esc(label)}</th>`).join('')}<th class="g-start">Returning</th><th>New students</th><th class="g-start">Prospects this year</th><th>Haven't applied</th><th>Applied</th><th>Admitted</th><th class="g-start">Onboarded</th><th>Apps needed</th><th>Onboarding complete</th></tr></thead>
     <tbody>${body}</tbody><tfoot><tr class="ws-total"><th scope="row">Total</th>${cells(total)}</tr></tfoot></table></div>`;
 }
 
 function funnelNotes() {
   const f = data.funnel, admin = data.me?.role === 'Admin', counted = data.students.filter(s => s.recruitGrade);
-  const notes = ['Prospects is everyone in the pipeline: referred, asked for more information, or applied. Referral and Get more info forms give the current grade, so those students count in the grade they\'ll be in for ' + dashYear(f.programYear) + '. Click a grade to see it in the graph.'];
+  const notes = ['Prospects this year counts everyone referred, who asked for more information, or who applied, so it never goes down. Haven\'t applied is the part of that you can still get to apply. Referral and Get more info forms give the current grade, so those students count in the grade they\'ll be in for ' + dashYear(f.programYear) + '. Click a grade to see it in the graph.'];
   const other = data.students.length - counted.length;
   if (other) notes.push(`${num(other)} student${other === 1 ? ' isn\'t' : 's aren\'t'} counted: they applied for another school year, or won't be in 7th–12th grade in ${dashYear(f.programYear)}.`);
   const noCampus = counted.filter(s => !s.campus).length;
@@ -292,7 +293,9 @@ function renderProspects() {
     .sort((a, b) => (latest(a) < latest(b) ? 1 : -1));
   $('#prospects-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${cameIn(s)}</td><td>${badge(s.ramStatus || 'Not set', statusKind(s.ramStatus))}</td><td>${esc(s.nextAction === 'No Action' ? '' : s.nextAction)}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
     || '<tr><td class="ws-no-results" colspan="6">No prospects or referrals match.</td></tr>';
-  $('#prospects-count').textContent = `${rows.length} of ${all.length} prospects and referrals`;
+  // The list is only who hasn't applied; the year's total stays in the count.
+  const year = data.students.filter(s => s.referral || s.inquiry), applied = year.filter(s => s.applied).length;
+  $('#prospects-count').textContent = `${rows.length} of ${all.length} who haven't applied yet. ${num(year.length)} prospects and referrals this year in all; ${num(applied)} ${applied === 1 ? 'has' : 'have'} applied and moved to Applications.`;
 }
 
 function renderApplications() {
