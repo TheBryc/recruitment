@@ -343,7 +343,7 @@ function funnelNotes() {
   const f = data.funnel, admin = data.me?.role === 'Admin', counted = data.students.filter(s => s.recruitGrade);
   const notes = ['Prospects this Year counts every prospective student who was referred, asked for more information, or applied, so it never goes down. Haven\'t applied is the part of that you can still get to apply. Referral and Get more info forms give the current grade, so those prospective students count in the grade they\'ll be in for ' + dashYear(f.programYear) + '. Click a grade to see it in the graph.'];
   const other = data.students.length - counted.length;
-  if (other) notes.push(`${num(other)} prospective student${other === 1 ? ' isn\'t' : 's aren\'t'} counted: they applied for another school year, or won't be in 7th–12th grade in ${dashYear(f.programYear)}.`);
+  if (other) notes.push(`${num(other)} prospective student${other === 1 ? ' isn\'t' : 's aren\'t'} counted: they applied for another school year, or won't be in 8th–12th grade in ${dashYear(f.programYear)}.`);
   const noCampus = counted.filter(s => !s.campus).length;
   if (noCampus) notes.push(`${num(noCampus)} prospective student${noCampus === 1 ? ' has' : 's have'} no campus yet, so they count only under All campuses. Set the BRYC Campus for their school on the Schools tab in RAM HQ, or on their record.`);
   if (Object.keys(f.targets).length) notes.push(`Seats and returning Fellows set${f.updatedBy ? ' by ' + f.updatedBy : ''}${f.updated ? ' on ' + fmt(f.updated) : ''}.`);

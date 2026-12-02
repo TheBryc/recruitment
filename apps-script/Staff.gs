@@ -24,7 +24,10 @@ const STAFF = {
 
   // The recruitment funnel on the overview: seats and returning Fellows by
   // grade and campus (GOALS tab), against students in the pipeline.
-  grades: ['7th', '8th', '9th', '10th', '11th', '12th'],
+  // Fellows start in 8th grade. LISTS can still list 7th for intake forms; a
+  // current 7th grader counts as an 8th grader for the next school year.
+  grades: ['8th', '9th', '10th', '11th', '12th'],
+  firstGrade: 8,
   fellowStatuses: ['Matriculating', 'RAM Complete'],
   maxSeats: 5000,
   maxBulk: 500,      // applications updated at once
@@ -648,7 +651,7 @@ function recruitGrade(r, context) {
     const schoolYear = first ? Number(first.slice(0, 4)) - (Number(first.slice(5, 7)) >= 8 ? 0 : 1) : context.startYear - 1;
     grade = n + Math.max(0, context.startYear - schoolYear);
   }
-  return grade >= 7 && grade <= 12 ? grade + 'th' : '';
+  return grade >= STAFF.firstGrade && grade <= 12 ? grade + 'th' : '';
 }
 
 
@@ -764,7 +767,7 @@ function staffLists(ss) {
     contactTitles: STAFF.contactTitles, contactMethods: STAFF.contactMethods,
     touchpointTypes: STAFF.touchpointTypes, partnershipStatuses: STAFF.partnershipStatuses,
     campuses: STAFF.campuses, programDays: STAFF.programDays,
-    grades: column('Grade').length ? column('Grade') : STAFF.grades
+    grades: column('Grade').length ? column('Grade').filter(g => Number((g.match(/\d{1,2}/) || [])[0]) >= STAFF.firstGrade) : STAFF.grades
   };
 }
 

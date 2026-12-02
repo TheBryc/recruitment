@@ -153,14 +153,16 @@ test('funnel: each student\'s grade for the recruitment year (2027-2028) and cam
   addMaster({'BRYC ID': 'PY28-0103', 'Fellow First Name': 'Summer', Grade: '9th grade', 'Inquiry Date': '2027-08-20'});
   addMaster({'BRYC ID': 'PY28-0104', 'Fellow First Name': 'Late', 'Program Year': '2026-2027', Grade: '10th', 'Application Date': '2026-10-01'});
   addMaster({'BRYC ID': 'PY28-0105', 'Fellow First Name': 'Senior', Grade: '12th', 'Referral Date': '2026-11-01'});
-  addMaster({'BRYC ID': 'PY28-0106', 'Fellow First Name': 'Sixth', Grade: '6th', 'Inquiry Date': '2027-03-01', School: 'thrive academy'});
+  addMaster({'BRYC ID': 'PY28-0106', 'Fellow First Name': 'Seventh', Grade: '7th', 'Inquiry Date': '2027-03-01', School: 'thrive academy'});
+  addMaster({'BRYC ID': 'PY28-0107', 'Fellow First Name': 'Sixth', Grade: '6th', 'Inquiry Date': '2027-03-01'});
   const by = id => ana('load').students.find(s => s.id === id);
   assert.equal(by('PY28-0101').recruitGrade, '9th', 'applications use the grade for their school year');
   assert.equal(by('PY28-0102').recruitGrade, '9th', 'a referral this fall: current 8th grader is a 9th grader next year');
   assert.equal(by('PY28-0103').recruitGrade, '9th', 'a form from August 2027 is already in the recruitment year');
   assert.equal(by('PY28-0104').recruitGrade, '', 'applied for another school year');
   assert.equal(by('PY28-0105').recruitGrade, '', 'a current senior has graduated by then');
-  assert.equal(by('PY28-0106').recruitGrade, '7th');
+  assert.equal(by('PY28-0106').recruitGrade, '8th', 'a current 7th grader joins as an 8th grader');
+  assert.equal(by('PY28-0107').recruitGrade, '', 'a current 6th grader is too young for 2027-2028 (Fellows start in 8th)');
   // Campus: the school's BRYC Campus, unless the student has their own.
   assert.equal(by('PY28-0101').campus, 'Downtown'); assert.equal(by('PY28-0101').campusFrom, 'school');
   assert.equal(by('PY28-0106').campus, 'Downtown', 'school names match regardless of capitals');
@@ -181,7 +183,7 @@ test('Admins set seats and returning Fellows by grade and campus', () => {
   sheets.GOALS.appendRow(['PY28', 300, 200, 150, 100, '', '']);
   let f = ana('load').funnel;
   assert.equal(f.year, 'PY28'); assert.equal(f.programYear, '2027-2028');
-  assert.deepEqual([...f.grades], ['7th', '8th', '9th', '10th', '11th', '12th']);
+  assert.deepEqual([...f.grades], ['8th', '9th', '10th', '11th', '12th'], 'no 7th grade: Fellows start in 8th');
   assert.deepEqual([...f.campuses], ['Downtown', 'Airline']);
   assert.deepEqual({...f.targets}, {});
   const targets = {'9th': {Downtown: {capacity: 50, returning: '10'}, Airline: {capacity: '50', returning: 23}}, '8th': {Downtown: {capacity: '25'}}};
@@ -198,7 +200,7 @@ test('Admins set seats and returning Fellows by grade and campus', () => {
   const H = sheets.GOALS.rows[0], rowFor = g => sheets.GOALS.rows.find(r => r[H.indexOf('Grade')] === g);
   assert.ok(H.includes('Grade') && H.includes('Airline Returning'), 'columns added to the older tab');
   assert.equal(rowFor('9th')[H.indexOf('Downtown Capacity')], 50);
-  assert.equal(rowFor('7th'), undefined, 'grades left blank get no row');
+  assert.equal(rowFor('10th'), undefined, 'grades left blank get no row');
   const logged = () => sheets.STAFF_LOG.rows.filter(r => r[2] === 'Set goal').length;
   assert.equal(logged(), 5, 'one line per number that changed');
   admin('saveGoals', {targets});
@@ -290,4 +292,13 @@ test('school follow-ups: in progress, then complete (checks Follow-up Done)', ()
   assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(f.row, H.indexOf('Follow-up Done') + 1), true, 'the sheet\'s Next Follow-up formula skips it');
   out = ana('setFollowUp', {kind: 'school', row: f.row, school: 'Thrive Academy', status: 'Needs follow-up'});
   assert.equal(sheets.SCHOOL_TOUCHPOINTS.cell(f.row, H.indexOf('Follow-up Done') + 1), false, 'reopened');
+});
+
+test('grades come from the LISTS Grade column, without 7th (Fellows start in 8th)', () => {
+  const L = sheets.LISTS, col = L.rows[0].length + 1;
+  ['Grade', '7th', '8th', '9th', '10th', '11th', '12th'].forEach((g, i) => L.set(i + 1, col, g));
+  const out = ana('load');
+  assert.deepEqual([...out.lists.grades], ['8th', '9th', '10th', '11th', '12th']);
+  assert.deepEqual([...out.funnel.grades], ['8th', '9th', '10th', '11th', '12th']);
+  assert.deepEqual([...out.inSession.grades], ['8th', '9th', '10th', '11th', '12th']);
 });
