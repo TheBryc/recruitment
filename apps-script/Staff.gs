@@ -400,42 +400,68 @@ function staffSaveGoals(ss, staff, payload) {
 
 // A follow-up staff typed into Next Action clears; a school follow-up is checked done.
 // Next actions the script sets clear on their own when the student's status changes.
-// Many applications at once: the team reviews them in batches. Only the
-// Application Status changes; families get the same emails as one at a time.
+// Many applications at once: the team reviews them in batches. One change per
+// request: the Application Status (anyone on the team), a Decision, or releasing
+// decisions (Admins). Each works like changing one student: Decision Date fills
+// in, status and next step recalculate, and families get the same emails.
 function staffUpdateStudents(ss, staff, payload) {
 
-  const field = 'Application Status', changes = payload.changes || {};
-  if (Object.keys(changes).some(k => k !== field)) throw new PortalError('Only the application status can be changed for many applications at once.');
-  const value = cleanValue(changes[field]);
-  if (!value || !staffLists(ss).applicationStatus.includes(value)) throw new PortalError('Please choose an application status from the list.');
+  const changes = payload.changes || {}, fields = Object.keys(changes), field = fields[0];
+  if (fields.length !== 1 || !['Application Status', 'Decision', 'Decision Released'].includes(field)) {
+    throw new PortalError('Choose one thing to change: the application status, the decision, or releasing decisions.');
+  }
+  if (field !== 'Application Status' && !staff.admin) throw new PortalError('Only RAM administrators can set or release decisions.');
+  let value = true;
+  if (field === 'Decision Released') {
+    if (changes[field] !== true && normalizeText(changes[field]) !== 'true') throw new PortalError('Decisions can be released here. To take one back, open the student.');
+  } else {
+    value = cleanValue(changes[field]);
+    const list = field === 'Decision' ? staffLists(ss).decision : staffLists(ss).applicationStatus;
+    if (!value || !list.includes(value)) throw new PortalError(`Please choose ${field === 'Decision' ? 'a decision' : 'an application status'} from the list.`);
+  }
   const ids = [...new Set((payload.brycIds || []).map(cleanValue).filter(Boolean))];
   if (!ids.length) throw new PortalError('Choose at least one application.');
   if (ids.length > STAFF.maxBulk) throw new PortalError(`Please update ${STAFF.maxBulk} or fewer at a time.`);
 
   const changed = [];
-  let found = 0;
+  let found = 0, noDecision = 0;
   withLock(() => {
     const master = ss.getSheetByName(CONFIG.masterSheet);
+    if (field === 'Decision Released') ensureHeader(master, field);
     const headers = getHeaderMap(master), col = headers[normalizeHeader(field)];
     const now = new Date(), rows = [];
     readObjects(master).forEach((r, i) => {
-      const id = cleanValue(r['BRYC ID']);
+      const id = cleanValue(r['BRYC ID']), row = i + 2;
       if (!ids.includes(id)) return;
       found++;
+      if (field === 'Decision Released') {
+        if (isBlank(r.Decision)) { noDecision++; return; }
+        if (isReleased(r[field])) return;
+        master.getRange(row, col).setValue(true);
+        rows.push(row);
+        changed.push({ id: id, before: 'FALSE', after: 'TRUE' });
+        return;
+      }
       const before = cleanValue(r[field]);
       if (before.toLowerCase() === value.toLowerCase()) return;
-      master.getRange(i + 2, col).setValue(value);
-      rows.push(i + 2);
-      changed.push({ id: id, before: before });
+      master.getRange(row, col).setValue(value);
+      if (field === 'Decision') {
+        if (isBlank(r['Decision Date'])) setMasterValue(master, row, headers, 'Decision Date', now);
+        recalculateOperationalFields(master, row);
+      }
+      rows.push(row);
+      changed.push({ id: id, before: before, after: value });
     });
     if (changed.length) {
-      appendLog(ss, changed.map(c => ({ Time: now, Staff: staff.email, Action: 'Update students', Record: c.id, Field: field, 'Old Value': c.before, 'New Value': value })));
+      appendLog(ss, changed.map(c => ({ Time: now, Staff: staff.email, Action: 'Update students', Record: c.id, Field: field, 'Old Value': c.before, 'New Value': c.after })));
       if (EMAIL_COLUMNS.includes(field)) sendStatusEmails(ss, rows);
     }
   });
 
   if (changed.length) syncAfterMasterChange(ss, changed.map(c => c.id));
-  return Object.assign(staffLoad(ss, staff), { updated: changed.length, unchanged: found - changed.length, notFound: ids.length - found });
+  return Object.assign(staffLoad(ss, staff), {
+    updated: changed.length, unchanged: found - changed.length - noDecision, notFound: ids.length - found, noDecision: noDecision
+  });
 }
 
 

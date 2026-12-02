@@ -239,7 +239,7 @@ test('update many applications\' status at once, with the same family emails', (
   const id = applicant();
   addMaster({'BRYC ID': 'PY28-0201', 'Fellow First Name': 'Two', 'Program Year': '2027-2028', Grade: '9th', 'Application Date': '2026-11-02', 'Application Status': 'Submitted'});
   addMaster({'BRYC ID': 'PY28-0202', 'Fellow First Name': 'Three', 'Program Year': '2027-2028', Grade: '10th', 'Application Date': '2026-11-03', 'Application Status': 'Under review'});
-  assert.match(ana('updateStudents', {brycIds: [id], changes: {Decision: 'Admitted'}}).error, /Only the application status/);
+  assert.match(ana('updateStudents', {brycIds: [id], changes: {Decision: 'Admitted'}}).error, /Only RAM administrators/, 'decisions are Admin-only');
   assert.match(ana('updateStudents', {brycIds: [id], changes: {'Application Status': 'Lost'}}).error, /from the list/);
   assert.match(ana('updateStudents', {brycIds: [], changes: {'Application Status': 'Under review'}}).error, /at least one/);
   const before = mails.length;
@@ -301,4 +301,36 @@ test('grades come from the LISTS Grade column, without 7th (Fellows start in 8th
   assert.deepEqual([...out.lists.grades], ['8th', '9th', '10th', '11th', '12th']);
   assert.deepEqual([...out.funnel.grades], ['8th', '9th', '10th', '11th', '12th']);
   assert.deepEqual([...out.inSession.grades], ['8th', '9th', '10th', '11th', '12th']);
+});
+
+test('Admins set and release decisions for many applications at once', () => {
+  const id = applicant();
+  addMaster({'BRYC ID': 'PY28-0301', 'Fellow First Name': 'Ann', 'Program Year': '2027-2028', Grade: '9th', 'Application Date': '2026-11-02', 'Application Status': 'Decision ready'});
+  addMaster({'BRYC ID': 'PY28-0302', 'Fellow First Name': 'Bo', 'Program Year': '2027-2028', Grade: '10th', 'Application Date': '2026-11-03', 'Application Status': 'Decision ready'});
+  assert.match(ana('updateStudents', {brycIds: [id], changes: {Decision: 'Admitted'}}).error, /Only RAM administrators/);
+  assert.match(ana('updateStudents', {brycIds: [id], changes: {'Decision Released': true}}).error, /Only RAM administrators/);
+  assert.match(admin('updateStudents', {brycIds: [id], changes: {Decision: 'Maybe'}}).error, /a decision from the list/);
+  assert.match(admin('updateStudents', {brycIds: [id], changes: {Decision: 'Admitted', 'Application Status': 'Under review'}}).error, /one thing/);
+  assert.match(admin('updateStudents', {brycIds: [id], changes: {'Decision Released': false}}).error, /open the student/);
+
+  // Set: Decision Date fills in, status recalculates, nothing is emailed yet.
+  const before = mails.length;
+  let out = admin('updateStudents', {brycIds: [id, 'PY28-0301'], changes: {Decision: 'Admitted'}});
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.updated, 2);
+  const cell = (row, h) => sheets.MASTER.cell(row, HEADERS.MASTER.indexOf(h) + 1);
+  assert.equal(cell(2, 'Decision'), 'Admitted'); assert.equal(cell(3, 'Decision'), 'Admitted');
+  assert.ok(isDate(cell(3, 'Decision Date')), 'Decision Date filled in');
+  assert.equal(cell(3, 'Current RAM Status'), 'Admitted', 'status recalculated');
+  assert.equal(mails.length, before, 'not released: no emails');
+  assert.equal(out.students.find(s => s.id === id).decision, 'Admitted');
+
+  // Release: only those with a decision; each family is told once.
+  out = admin('updateStudents', {brycIds: [id, 'PY28-0301', 'PY28-0302'], changes: {'Decision Released': true}});
+  assert.deepEqual([out.updated, out.noDecision, out.unchanged], [2, 1, 0]);
+  assert.equal(cell(2, 'Decision Released'), true); assert.equal(cell(4, 'Decision Released'), '', 'no decision: not released');
+  assert.equal(mails.filter(m => /decision is ready/.test(m.subject)).length, 1, 'Jordan\'s family (the others have no household)');
+  out = admin('updateStudents', {brycIds: [id], changes: {'Decision Released': true}});
+  assert.deepEqual([out.updated, out.unchanged], [0, 1], 'already released');
+  assert.equal(sheets.STAFF_LOG.rows.filter(r => r[2] === 'Update students').length, 4);
 });
