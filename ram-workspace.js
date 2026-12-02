@@ -88,7 +88,8 @@ function load(next, apiFn, opts = {}) {
   const years = [...new Set(data.students.map(s => s.year).filter(Boolean))].sort();
   options($('#fellow-year'), years); options($('#application-year'), years);
   options($('#application-grade'), data.lists.grades || []); options($('#fellow-grade'), data.lists.grades || []);
-  options($('#ws-bulk-status'), data.lists.applicationStatus);
+  options($('#ws-bulk-status'), data.lists.applicationStatus); options($('#ws-bulk-decision'), data.lists.decision);
+  $('#ws-bulk-admin').hidden = me.role !== 'Admin';   // decisions are Admin-only
   options($('#application-status'), data.lists.applicationStatus);
   options($('#application-decision'), data.lists.decision, 3);
   options($('#schools-status'), data.lists.partnershipStatuses, 2);
@@ -343,7 +344,7 @@ function funnelNotes() {
   const f = data.funnel, admin = data.me?.role === 'Admin', counted = data.students.filter(s => s.recruitGrade);
   const notes = ['Prospects this Year counts every prospective student who was referred, asked for more information, or applied, so it never goes down. Haven\'t applied is the part of that you can still get to apply. Referral and Get more info forms give the current grade, so those prospective students count in the grade they\'ll be in for ' + dashYear(f.programYear) + '. Click a grade to see it in the graph.'];
   const other = data.students.length - counted.length;
-  if (other) notes.push(`${num(other)} prospective student${other === 1 ? ' isn\'t' : 's aren\'t'} counted: they applied for another school year, or won't be in 7th–12th grade in ${dashYear(f.programYear)}.`);
+  if (other) notes.push(`${num(other)} prospective student${other === 1 ? ' isn\'t' : 's aren\'t'} counted: they applied for another school year, or won't be in 8th–12th grade in ${dashYear(f.programYear)}.`);
   const noCampus = counted.filter(s => !s.campus).length;
   if (noCampus) notes.push(`${num(noCampus)} prospective student${noCampus === 1 ? ' has' : 's have'} no campus yet, so they count only under All campuses. Set the BRYC Campus for their school on the Schools tab in RAM HQ, or on their record.`);
   if (Object.keys(f.targets).length) notes.push(`Seats and returning Fellows set${f.updatedBy ? ' by ' + f.updatedBy : ''}${f.updated ? ' on ' + fmt(f.updated) : ''}.`);
@@ -476,19 +477,39 @@ function renderBulk(shown) {
   all.checked = n > 0 && n === shown; all.indeterminate = n > 0 && n < shown;
 }
 
-async function applyBulk() {
-  const status = $('#ws-bulk-status').value, msg = $('#ws-bulk-msg'), b = $('#ws-bulk-apply'), ids = [...picked];
-  if (!status) { msg.textContent = 'Choose a status first.'; return; }
-  const n = ids.length;
-  if (!confirm(`Set the application status to "${status}" for ${n} application${n === 1 ? '' : 's'}? Families are emailed the same way as when you change one at a time (for example, when an application moves to Under review).`)) return;
-  b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+// kind: 'status' (Application Status), 'decision' (set, not released), or 'release' (Admins).
+async function applyBulk(kind) {
+  const msg = $('#ws-bulk-msg'), ids = [...picked], n = ids.length, apps = `${n} application${n === 1 ? '' : 's'}`;
+  const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+  let changes, ask;
+  if (kind === 'status') {
+    const status = $('#ws-bulk-status').value;
+    if (!status) { msg.textContent = 'Choose a status first.'; return; }
+    changes = {'Application Status': status};
+    ask = `Set the application status to "${status}" for ${apps}? Families are emailed the same way as when you change one at a time (for example, when an application moves to Under review).`;
+  } else if (kind === 'decision') {
+    const decision = $('#ws-bulk-decision').value;
+    if (!decision) { msg.textContent = 'Choose a decision first.'; return; }
+    changes = {Decision: decision};
+    ask = `Set the decision to "${decision}" for ${apps}? Families won't see it until you release it.`;
+  } else {
+    const without = ids.filter(id => !data.students.find(s => s.id === id)?.decision).length;
+    if (without === n) { msg.textContent = 'None of these has a decision yet. Set one first.'; return; }
+    changes = {'Decision Released': true};
+    ask = `Release decisions for ${plural(n - without, 'application')}? Each family gets an email that a decision is ready in their portal, and admitted families also get their next steps.${without ? ` ${plural(without, 'selected application')} with no decision yet will be skipped.` : ''}`;
+  }
+  if (!confirm(ask)) return;
+  $$('#ws-bulk button').forEach(b => { b.disabled = true; }); msg.textContent = 'Saving to RAM HQ…';
   try {
-    const out = await api('updateStudents', {brycIds: ids, changes: {'Application Status': status}});
-    picked.clear(); $('#ws-bulk-status').value = ''; msg.textContent = '';
+    const out = await api('updateStudents', {brycIds: ids, changes});
+    picked.clear(); $('#ws-bulk-status').value = ''; $('#ws-bulk-decision').value = ''; msg.textContent = '';
     load(out);
-    feedback(`Updated ${out.updated} application${out.updated === 1 ? '' : 's'} to ${status}.${out.unchanged ? ` ${out.unchanged} already had that status.` : ''}`);
+    const value = Object.values(changes)[0];
+    feedback(kind === 'status' ? `Updated ${plural(out.updated, 'application')} to ${value}.${out.unchanged ? ` ${out.unchanged} already had that status.` : ''}`
+      : kind === 'decision' ? `Set ${plural(out.updated, 'decision')} to ${value}. ${out.updated === 1 ? "It isn't" : "They aren't"} released to families yet.${out.unchanged ? ` ${out.unchanged} already had that decision.` : ''}`
+      : `Released ${plural(out.updated, 'decision')}. Families are being emailed.${out.unchanged ? ` ${out.unchanged} ${out.unchanged === 1 ? 'was' : 'were'} already released.` : ''}${out.noDecision ? ` ${out.noDecision} had no decision yet.` : ''}`);
   } catch (err) { msg.textContent = err.message; }
-  b.disabled = false;
+  $$('#ws-bulk button').forEach(b => { b.disabled = false; });
 }
 
 function renderFellows() {
@@ -816,10 +837,12 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],[data-sub],#ws-bulk-apply,#ws-bulk-clear,#ws-funnel-all,#ws-funnel-toggle,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],[data-sub],#ws-bulk-apply,#ws-bulk-decide,#ws-bulk-release,#ws-bulk-clear,#ws-funnel-all,#ws-funnel-toggle,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
   if (!t || !t.closest('#staff') || !data) return;
   if (t.dataset.sub) applySubnav(t.dataset.sub, t.dataset.value);
-  else if (t.id === 'ws-bulk-apply') applyBulk();
+  else if (t.id === 'ws-bulk-apply') applyBulk('status');
+  else if (t.id === 'ws-bulk-decide') applyBulk('decision');
+  else if (t.id === 'ws-bulk-release') applyBulk('release');
   else if (t.id === 'ws-bulk-clear') { picked.clear(); renderApplications(); }
   else if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
   else if (t.dataset.funnelGrade) { funnelGrade = funnelGrade === t.dataset.funnelGrade ? '' : t.dataset.funnelGrade; renderGoals(); }

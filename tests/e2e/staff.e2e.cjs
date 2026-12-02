@@ -349,7 +349,29 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok(M.slice(1).filter(r => r[M[0].indexOf('Application Status')] === 'Under review').length >= shownRows, 'MASTER updated');
   ok(s.mails.length - mailsBefore === shownRows, 'each family told the application is under review: ' + (s.mails.length - mailsBefore));
   ok(await page.isHidden('#ws-bulk'), 'selection cleared after saving');
-  await page.selectOption('#application-status', 'all');
+  // After review: set a decision for them, then release.
+  await page.selectOption('#application-status', 'all'); await page.selectOption('#application-decision', 'none');
+  const undecided = await page.$$eval('#applications-body .ws-pick', b => b.length);
+  await page.check('#ws-pick-all');
+  ok(await page.isVisible('#ws-bulk-admin'), 'Admins see decision actions');
+  await page.selectOption('#ws-bulk-decision', 'Waitlisted - Capacity');
+  await page.screenshot({path: `${SHOTS}/w14-bulk-decision.png`, fullPage: false});
+  let mailsNow = (await admin()).mails.length;
+  await page.click('#ws-bulk-decide');
+  await page.waitForFunction(() => /Set \d+ decision/.test(document.querySelector('#workspace-feedback').textContent), null, {timeout: 15000}).catch(() => {});
+  ok((await page.textContent('#workspace-feedback')).includes(`Set ${undecided} decisions to Waitlisted - Capacity. They aren't released to families yet.`), 'bulk decision: ' + await page.textContent('#workspace-feedback'));
+  s = await admin(); M = s.sheets.MASTER;
+  ok(M.slice(1).filter(r => r[M[0].indexOf('Decision')] === 'Waitlisted - Capacity' && r[M[0].indexOf('Current RAM Status')] === 'Waitlisted').length === undecided, 'MASTER: decision and status');
+  ok(s.mails.length === mailsNow, 'not released: no emails yet');
+  await page.selectOption('#application-decision', 'unreleased');
+  await page.check('#ws-pick-all');
+  mailsNow = s.mails.length;
+  await page.click('#ws-bulk-release');
+  await page.waitForFunction(() => /Released/.test(document.querySelector('#workspace-feedback').textContent), null, {timeout: 15000}).catch(() => {});
+  ok((await page.textContent('#workspace-feedback')).includes(`Released ${undecided} decisions.`), 'bulk release: ' + await page.textContent('#workspace-feedback'));
+  s = await admin();
+  ok(s.mails.slice(mailsNow).filter(m => /decision is ready/.test(m.subject)).length === undecided, 'each family told a decision is ready');
+  await page.selectOption('#application-decision', 'all');
   await page.screenshot({path: `${SHOTS}/w8-applications.png`, fullPage: false});
 
   // 5. Phone layout.
