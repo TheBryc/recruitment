@@ -239,9 +239,11 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.click('[data-funnel-campus="all"]');
 
   // 2026-2027, in session: Fellows live from the Fellowship sheet.
-  await page.click('[data-funnel-year="session"]');
+  ok(await page.inputValue('#ws-funnel-year') === 'recruit', 'the recruitment year dropdown starts on 2027–2028');
+  await page.selectOption('#ws-funnel-year', 'session');
   ok((await page.textContent('#ws-goals .workspace-subtitle')) === 'PY27 · 2026–2027 IN SESSION', 'switches to 2026–2027');
-  ok((await page.textContent('[data-funnel-year="session"]')).includes('5 Fellows'), 'the year button shows Fellows now');
+  ok((await page.textContent('#ws-funnel-year option[value="session"]')) === '2026–2027 · In session (5 Fellows)', 'the dropdown shows Fellows now: ' + await page.textContent('#ws-funnel-year option[value="session"]'));
+  ok(await page.inputValue('#ws-funnel-year') === 'session', 'and stays on 2026–2027');
   ok(await funnelRow('9th') === '0 0 0 1 2 3 – – – 0', 'before seats: returning, new, and total Fellows: ' + await funnelRow('9th'));
   ok(await page.textContent('#ws-edit-goals') === 'Set seats', 'Admins set seats for the year in session');
   await page.click('#ws-edit-goals');
@@ -269,7 +271,7 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.waitForFunction(() => /^Loaded/.test(document.querySelector('#ws-loaded').textContent), null, {timeout: 8000}).catch(() => {});
   await page.waitForTimeout(500);
   ok(await funnelRow('9th') === '50 50 100 1 1 2 99 1% 98 0', 'after a dismissal, 9th grade has one fewer Fellow: ' + await funnelRow('9th'));
-  await page.click('[data-funnel-year="recruit"]');
+  await page.selectOption('#ws-funnel-year', 'recruit');
   ok((await page.textContent('#ws-goals .workspace-subtitle')).includes('RECRUITMENT FUNNEL · 2027–2028'), 'back to 2027–2028');
 
   // A student who finishes onboarding moves to Fellows and counts as onboarded.
