@@ -79,6 +79,8 @@ export function createEnv() {
   for (const [name, headers] of Object.entries(HEADERS)) sheets[name] = new Sheet(name, id++, headers);
   sheets.LISTS = new Sheet('LISTS', id++); LISTS.forEach(r => sheets.LISTS.appendRow(r));
   const savedFiles = [], mails = [], cache = new Map(), props = {}, trashed = [];
+  // Other spreadsheets the scripts open by ID (the Fellowship sheet): id -> {name: Sheet}.
+  const books = {};
   // A stand-in for Firestore: document path -> fields, plus every commit made.
   const firestore = {docs: new Map(), commits: [], down: false};
   const docPath = name => name.split('/documents/')[1];
@@ -100,7 +102,8 @@ export function createEnv() {
   };
   const ctx = {
     console: {error() {}, warn() {}, log() {}},
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'PY28 RAM HQ', getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n, id++)), getUrl: () => 'https://sheet' }), flush() {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'PY28 RAM HQ', getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n, id++)), getUrl: () => 'https://sheet' }), flush() {},
+      openById: key => { if (!books[key]) throw new Error('You do not have access to the requested document.'); return { getSheetByName: n => books[key][n] || null }; } },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v),
       getAll: keys => Object.fromEntries(keys.filter(k => cache.has(k)).map(k => [k, cache.get(k)])),
@@ -131,7 +134,7 @@ export function createEnv() {
   for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
   // Tests run on March 1, 2027 unless they set another day with PORTAL.clock.
   vm.runInContext("PORTAL.clock = '2027-03-01T12:00:00-06:00'", ctx);
-  return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache,
+  return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache, books,
     // A Firestore document's copied JSON (or fields, for staffAccess).
     doc: path => { const f = firestore.docs.get(path); return !f ? null : f.json ? JSON.parse(f.json.stringValue) : f; }};
 }

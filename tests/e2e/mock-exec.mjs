@@ -13,6 +13,11 @@ env.sheets.SCHOOL_TOUCHPOINTS = new Sheet('SCHOOL_TOUCHPOINTS', 82, ['Touchpoint
 env.sheets.SCHOOLS = new Sheet('SCHOOLS', 83, ['School', 'School District', 'School Parish', 'Notes', 'Transportation Route (From PY27)', 'School ID', 'Partnership Status',
   'BRYC Campus', 'Program Day', 'Staff Lead', 'Main Phone', 'Address', 'Website', 'Primary Contact', '# Contacts', 'Last Touchpoint', 'Next Follow-up']);
 for (const s of [['Thrive Academy', 'Thrive Academy', 'East Baton Rouge', '', 'Yes', 'SCH-087', 'Active', 'Downtown'], ['Brusly High School', 'West Baton Rouge Parish School System', 'West Baton Rouge', '', 'No', 'SCH-089']]) env.sheets.SCHOOLS.appendRow(s);
+// The PY27 BRYC Fellowship sheet's Master Fellow List (2026-2027 in session).
+const fellowList = new Sheet('Master Fellow List', 84, ['Fellow First Name', 'Fellow Last Name', 'Grade', 'Fellow Type', 'Campus']);
+[['Ava', 'One', '9th', 'New', 'Downtown'], ['Ben', 'Two', '9th', 'Returning', 'Downtown'], ['Cal', 'Three', '9th', 'New', 'Airline'],
+ ['Eve', 'Five', '12th', 'Returning', 'Downtown'], ['Fay', 'Six', '10th', 'Returning', '']].forEach(r => fellowList.appendRow(r));
+env.books['1i-nOeT4XPL6GUFI2mBJON4ZzPz9ytzXgDLHIDhFYK90'] = {'Master Fellow List': fellowList};
 const send = (res, code, obj) => { res.writeHead(code, {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*'}); res.end(JSON.stringify(obj)); };
 // Apps Script takes a few seconds to answer; set with {op: 'delay', value: ms}.
 let execDelay = 0;
@@ -57,6 +62,9 @@ http.createServer((req, res) => {
         if (a.op === 'clock') vm.runInContext(`PORTAL.clock = ${JSON.stringify(a.value)}`, env.ctx);
         if (a.op === 'school') env.sheets.SCHOOLS.appendRow(a.row);
         if (a.op === 'delay') execDelay = a.value;
+        // A Fellow is dismissed: off the Master Fellow List (and past the short cache).
+        if (a.op === 'dismiss') { const i = fellowList.rows.findIndex(r => r[0] === a.first); if (i > 0) fellowList.deleteRow(i + 1);
+          [...env.cache.keys()].filter(k => k.startsWith('fellows-now:')).forEach(k => env.cache.delete(k)); }
         if (a.op === 'sync') env.ctx.syncEverything(env.ctx.SpreadsheetApp.getActiveSpreadsheet());
         if (a.op === 'firestore') return send(res, 200, {docs: [...env.firestore.docs.keys()]});
         return send(res, 200, {ok: true, sheets: Object.fromEntries(Object.entries(env.sheets).map(([k, s]) => [k, s.rows])), mails: env.mails, files: env.savedFiles.map(f => ({folder: f.folder, name: f.name}))});

@@ -28,6 +28,16 @@ const STAFF = {
   fellowStatuses: ['Matriculating', 'RAM Complete'],
   maxSeats: 5000,
 
+  // The school year in session, read live from the Fellowship sheet (Fellows
+  // who are dismissed come off the Master Fellow List). Each summer, point this
+  // at the new year's Fellowship sheet.
+  inSession: {
+    year: 'PY27', programYear: '2026-2027',
+    spreadsheetId: '1i-nOeT4XPL6GUFI2mBJON4ZzPz9ytzXgDLHIDhFYK90',   // PY27 BRYC Fellowship
+    sheet: 'Master Fellow List',
+    cacheSeconds: 120
+  },
+
   // MASTER columns staff can change from the workspace. Decisions are Admin-only
   // because setting and releasing them emails the family.
   editable: ['Application Status', 'Next Action', 'RAM Notes', 'BRYC Campus'],
@@ -112,6 +122,7 @@ function workspaceData(ss) {
     lists: lists,
     overview: overviewCounts(students, lists),
     funnel: funnelTargets(ss, lists),
+    inSession: inSessionFunnel(ss, lists),
     students: students,
     followUps: followUps(ss, students),
     schools: schoolRows(ss)
@@ -340,10 +351,12 @@ function staffAddSchool(ss, staff, payload) {
 function staffSaveGoals(ss, staff, payload) {
 
   if (!staff.admin) throw new PortalError('Only RAM administrators can change the goals.');
-  const year = recruitmentYear(ss), grades = staffLists(ss).grades, input = payload.targets || {};
+  const inSession = cleanValue(payload.year) === STAFF.inSession.year;
+  const year = inSession ? STAFF.inSession.year : recruitmentYear(ss), grades = staffLists(ss).grades, input = payload.targets || {};
+  const kinds = inSession ? ['Capacity'] : ['Capacity', 'Returning'];   // returning Fellows in session come from the Fellowship sheet
   const rows = grades.map(grade => {
     const fields = { 'Recruitment Year': year, Grade: grade };
-    STAFF.campuses.forEach(campus => ['Capacity', 'Returning'].forEach(kind => {
+    STAFF.campuses.forEach(campus => kinds.forEach(kind => {
       const raw = cleanValue(((input[grade] || {})[campus] || {})[kind.toLowerCase()]).replace(/,/g, '');
       const n = raw === '' ? 0 : Number(raw);
       if (!Number.isInteger(n) || n < 0 || n > STAFF.maxSeats) {
@@ -453,9 +466,9 @@ function overviewCounts(students, lists) {
 
 // Seats and returning Fellows for each grade and campus this recruitment year
 // (GOALS tab). The workspace counts students against them (ram-workspace.js).
-function funnelTargets(ss, lists) {
+function funnelTargets(ss, lists, forYear) {
 
-  const year = recruitmentYear(ss), targets = {};
+  const year = forYear || recruitmentYear(ss), targets = {};
   let updated = '', updatedBy = '';
   readObjects(ss.getSheetByName(STAFF.goalsSheet)).filter(r => cleanValue(r['Recruitment Year']) === year && cleanValue(r.Grade)).forEach(r => {
     const grade = cleanValue(r.Grade);
@@ -468,6 +481,46 @@ function funnelTargets(ss, lists) {
   });
   return { year: year, programYear: recruitmentProgramYear(ss), campuses: STAFF.campuses, grades: lists.grades,
     targets: targets, updated: updated, updatedBy: updatedBy };
+}
+
+
+// The year in session: seats (GOALS tab) and the Fellows enrolled now, by grade
+// and campus, read live from the Fellowship sheet's Master Fellow List.
+function inSessionFunnel(ss, lists) {
+
+  const cfg = STAFF.inSession;
+  const out = Object.assign(funnelTargets(ss, lists, cfg.year), { programYear: cfg.programYear, fellows: null, error: '' });
+  try { out.fellows = fellowsNow(); }
+  catch (err) {
+    console.error('Fellowship sheet: ' + err.message);
+    out.error = 'Could not read the Fellowship sheet (' + err.message + ').';
+  }
+  return out;
+}
+
+
+// {counts: {grade: {campus: {returning, new}}}, total, readAt}. Cached for a
+// couple of minutes so a burst of syncs reads the sheet once.
+function fellowsNow() {
+
+  const cfg = STAFF.inSession, cache = CacheService.getScriptCache(), key = 'fellows-now:' + cfg.spreadsheetId;
+  const cached = cache.get(key);
+  if (cached) return JSON.parse(cached);
+  const sheet = SpreadsheetApp.openById(cfg.spreadsheetId).getSheetByName(cfg.sheet);
+  if (!sheet) throw new Error(`no "${cfg.sheet}" tab`);
+  const counts = {};
+  let total = 0;
+  readObjects(sheet).forEach(r => {
+    const n = Number((cleanValue(r.Grade).match(/\d{1,2}/) || [])[0]);
+    if (!n || isBlank(r['Fellow First Name']) && isBlank(r['Fellow Last Name'])) return;
+    const grade = n + 'th', campus = campusName(r.Campus), kind = normalizeText(r['Fellow Type']) === 'returning' ? 'returning' : 'new';
+    const slot = ((counts[grade] = counts[grade] || {})[campus] = counts[grade][campus] || { returning: 0, new: 0 });
+    slot[kind]++;
+    total++;
+  });
+  const result = { counts: counts, total: total, readAt: new Date().toISOString() };
+  cache.put(key, JSON.stringify(result), cfg.cacheSeconds);
+  return result;
 }
 
 
