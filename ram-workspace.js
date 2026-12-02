@@ -42,7 +42,32 @@ function navigate(page) {
   $$('[data-staff-tab]').forEach(b => { b.classList.toggle('chosen', b.dataset.staffTab === page); b.setAttribute('aria-current', b.dataset.staffTab === page ? 'page' : 'false'); });
   $$('.staff-tab').forEach(t => t.classList.toggle('active', t.id === 'staff-' + page));
   $('#staff-heading').textContent = PAGES[page][0]; $('#staff-description').textContent = PAGES[page][1];
+  $$('.ws-subnav').forEach(n => { n.hidden = n.id !== 'subnav-' + page; });
   feedback(''); window.scrollTo({top: 0, behavior: 'instant'});
+}
+
+// Sidebar sub-menus: Overview by recruitment year, Applications and Fellows by
+// grade, Follow-ups by progress. Each sets the same filter as the page's dropdown.
+function renderSubnav() {
+  if (!data) return;
+  const grades = data.lists.grades || [];
+  const items = (key, current, list) => list.map(([value, label]) => `<button class="ws-sub${value === current ? ' chosen' : ''}" data-sub="${key}" data-value="${esc(value)}" aria-current="${value === current}" type="button">${esc(label)}</button>`).join('');
+  const fill = (page, html) => { const n = $('#subnav-' + page); if (n) n.innerHTML = html; };
+  const years = [['recruit', data.funnel ? `${dashYear(data.funnel.programYear)} · Recruiting` : 'Recruiting']]
+    .concat(data.inSession ? [['session', `${dashYear(data.inSession.programYear)} · In session`]] : []);
+  fill('overview', items('year', funnelYear, years));
+  const byGrade = [['all', 'All grades']].concat(grades.map(g => [g, g + ' grade']));
+  fill('applications', items('app-grade', $('#application-grade').value, byGrade));
+  fill('fellows', items('fellow-grade', $('#fellow-grade').value, byGrade));
+  fill('followups', items('task-status', $('#task-status').value, [['open', 'Open'], ['Needs follow-up', 'Needs follow-up'], ['In progress', 'In progress'], ['Complete', 'Complete']]));
+}
+
+function applySubnav(key, value) {
+  if (key === 'year') { funnelYear = value; funnelGrade = ''; navigate('overview'); renderGoals(); }
+  else if (key === 'app-grade') { $('#application-grade').value = value; navigate('applications'); renderApplications(); }
+  else if (key === 'fellow-grade') { $('#fellow-grade').value = value; navigate('fellows'); renderFellows(); }
+  else if (key === 'task-status') { $('#task-status').value = value; navigate('followups'); renderFollowUps(); }
+  renderSubnav();
 }
 $$('[data-staff-tab]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.staffTab)));
 $$('[data-jump]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.jump)));
@@ -62,6 +87,8 @@ function load(next, apiFn, opts = {}) {
   $('#ws-loaded').textContent = opts.copy ? `Copy from ${data.copiedAt ? clock(data.copiedAt) : 'Firebase'} · checking RAM HQ…` : 'Loaded ' + clock(new Date());
   const years = [...new Set(data.students.map(s => s.year).filter(Boolean))].sort();
   options($('#fellow-year'), years); options($('#application-year'), years);
+  options($('#application-grade'), data.lists.grades || []); options($('#fellow-grade'), data.lists.grades || []);
+  options($('#ws-bulk-status'), data.lists.applicationStatus);
   options($('#application-status'), data.lists.applicationStatus);
   options($('#application-decision'), data.lists.decision, 3);
   options($('#schools-status'), data.lists.partnershipStatuses, 2);
@@ -83,7 +110,7 @@ async function refresh(quiet) {
 }
 $('#ws-refresh').addEventListener('click', () => refresh());
 
-function renderAll() { if (!data) return; renderGoals(); renderOverview(); renderProspects(); renderApplications(); renderFellows(); renderFollowUps(); renderSchools(); }
+function renderAll() { if (!data) return; renderGoals(); renderOverview(); renderProspects(); renderApplications(); renderFellows(); renderFollowUps(); renderSchools(); renderSubnav(); }
 
 // A name that opens the record. Every list and table uses these.
 const studentLink = s => `<button class="ws-name" data-open-student="${esc(s.id)}" type="button">${esc(nameOf(s))}</button>`;
@@ -383,7 +410,7 @@ function renderOverview() {
   const total = Math.max(1, o.students);
   $('#workspace-pipeline').innerHTML = o.pipeline.length ? o.pipeline.map(p => `<button class="ws-pipeline" data-jump-status="${esc(p.status)}" type="button"><div><span>${esc(p.status)}</span><strong>${p.count}</strong></div><div class="ws-pipeline-track"><i style="width:${Math.round(p.count / total * 100)}%"></i></div></button>`).join('')
     : '<p class="ws-empty-line">No one in MASTER yet.</p>';
-  $('#workspace-priority-list').innerHTML = followUpsSorted().slice(0, 6).map(followRow).join('') || '<p class="ws-empty-line">Nothing waiting. Nice work.</p>';
+  $('#workspace-priority-list').innerHTML = followUpsSorted().filter(f => f.progress !== 'Complete').slice(0, 6).map(followRow).join('') || '<p class="ws-empty-line">Nothing waiting. Nice work.</p>';
   const recent = data.students.filter(s => s.lastActivity).sort((a, b) => (a.lastActivity < b.lastActivity ? 1 : -1)).slice(0, 6);
   $('#workspace-recent').innerHTML = recent.map(s => `<div class="ws-list-row"><div>${studentLink(s)}<small>${esc([s.school, s.grade].filter(Boolean).join(' · '))} · ${esc(fmt(s.lastActivity))}</small></div><div class="ws-row-end">${badge(s.ramStatus, statusKind(s.ramStatus))}<button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></div></div>`).join('')
     || '<p class="ws-empty-line">No activity yet.</p>';
@@ -424,25 +451,55 @@ function renderProspects() {
   $('#prospects-count').textContent = `${rows.length} of ${all.length} who haven't applied yet. ${num(year.length)} prospects and referrals this year in all; ${num(applied)} ${applied === 1 ? 'has' : 'have'} applied and moved to Applications.`;
 }
 
+// Applications checked for a bulk status update. Only rows on screen stay checked.
+let picked = new Set();
+
 function renderApplications() {
-  const q = $('#application-search').value, status = $('#application-status').value, dec = $('#application-decision').value, year = $('#application-year').value;
+  const q = $('#application-search').value, status = $('#application-status').value, dec = $('#application-decision').value, year = $('#application-year').value, grade = $('#application-grade').value;
   const all = data.students.filter(s => s.applied);
   const rows = all.filter(s => find(q, nameOf(s), s.id, s.school) && (status === 'all' || s.appStatus === status) && (year === 'all' || s.year === year)
+    && (grade === 'all' || gradeLabel(s.grade) === grade)
     && (dec === 'all' || (dec === 'none' && !s.decision) || (dec === 'unreleased' && s.decision && !s.released) || s.decision === dec))
     .sort((a, b) => (a.applied < b.applied ? 1 : -1));
-  $('#applications-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(fmt(s.applied))}</td><td>${badge(s.appStatus || 'Not set')}</td><td>${s.decision ? badge(s.decision, statusKind(s.decision)) + `<small>${s.released ? 'Released' : 'Not released'}</small>` : '<small>No decision yet</small>'}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Review →</button></td></tr>`).join('')
-    || '<tr><td class="ws-no-results" colspan="6">No applications match.</td></tr>';
+  const shown = new Set(rows.map(s => s.id));
+  picked = new Set([...picked].filter(id => shown.has(id)));
+  $('#applications-body').innerHTML = rows.map(s => `<tr class="${picked.has(s.id) ? 'picked' : ''}"><td class="ws-pick-cell"><input class="ws-pick" data-pick="${esc(s.id)}" type="checkbox" ${picked.has(s.id) ? 'checked' : ''} aria-label="Select ${esc(nameOf(s))}"></td><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(gradeLabel(s.grade) || s.grade)}</td><td>${esc(s.school)}</td><td>${esc(fmt(s.applied))}</td><td>${badge(s.appStatus || 'Not set')}</td><td>${s.decision ? badge(s.decision, statusKind(s.decision)) + `<small>${s.released ? 'Released' : 'Not released'}</small>` : '<small>No decision yet</small>'}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Review →</button></td></tr>`).join('')
+    || '<tr><td class="ws-no-results" colspan="8">No applications match.</td></tr>';
   $('#applications-count').textContent = `${rows.length} of ${all.length} applications`;
+  renderBulk(rows.length);
+}
+
+function renderBulk(shown) {
+  const n = picked.size, all = $('#ws-pick-all');
+  $('#ws-bulk').hidden = !n;
+  $('#ws-bulk-count').textContent = `${n} selected`;
+  all.checked = n > 0 && n === shown; all.indeterminate = n > 0 && n < shown;
+}
+
+async function applyBulk() {
+  const status = $('#ws-bulk-status').value, msg = $('#ws-bulk-msg'), b = $('#ws-bulk-apply'), ids = [...picked];
+  if (!status) { msg.textContent = 'Choose a status first.'; return; }
+  const n = ids.length;
+  if (!confirm(`Set the application status to "${status}" for ${n} application${n === 1 ? '' : 's'}? Families are emailed the same way as when you change one at a time (for example, when an application moves to Under review).`)) return;
+  b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+  try {
+    const out = await api('updateStudents', {brycIds: ids, changes: {'Application Status': status}});
+    picked.clear(); $('#ws-bulk-status').value = ''; msg.textContent = '';
+    load(out);
+    feedback(`Updated ${out.updated} application${out.updated === 1 ? '' : 's'} to ${status}.${out.unchanged ? ` ${out.unchanged} already had that status.` : ''}`);
+  } catch (err) { msg.textContent = err.message; }
+  b.disabled = false;
 }
 
 function renderFellows() {
-  const q = $('#fellow-search').value, status = $('#fellow-status').value, year = $('#fellow-year').value;
+  const q = $('#fellow-search').value, status = $('#fellow-status').value, year = $('#fellow-year').value, grade = $('#fellow-grade').value;
   const all = data.students.filter(s => FELLOW_STATUSES.includes(s.ramStatus));
-  const rows = all.filter(s => find(q, nameOf(s), s.id, s.school, s.guardian) && (status === 'all' || s.ramStatus === status) && (year === 'all' || s.year === year))
+  const rows = all.filter(s => find(q, nameOf(s), s.id, s.school, s.guardian) && (status === 'all' || s.ramStatus === status) && (year === 'all' || s.year === year)
+    && (grade === 'all' || gradeLabel(s.grade) === grade))
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   const income = s => /^y/i.test(s.incomeRequired) ? esc(s.incomeStatus || 'Not started') : 'Not required';
-  $('#fellows-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(s.school)}<small>${esc(s.grade)}</small></td><td>${esc(s.year)}</td><td>${esc(fmt(s.onboarded) || 'Complete')}</td><td>${income(s)}</td><td>${badge(s.ramStatus, statusKind(s.ramStatus))}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
-    || `<tr><td class="ws-no-results" colspan="7">${all.length ? 'No Fellows match.' : 'No Fellows yet. Prospective students show here once they finish onboarding.'}</td></tr>`;
+  $('#fellows-body').innerHTML = rows.map(s => `<tr><td>${studentLink(s)}<small>${esc(s.id)}</small></td><td>${esc(gradeLabel(s.grade) || s.grade)}</td><td>${esc(s.school)}</td><td>${esc(s.year)}</td><td>${esc(fmt(s.onboarded) || 'Complete')}</td><td>${income(s)}</td><td>${badge(s.ramStatus, statusKind(s.ramStatus))}</td><td><button class="workspace-row-button" data-open-student="${esc(s.id)}" type="button">Open →</button></td></tr>`).join('')
+    || `<tr><td class="ws-no-results" colspan="8">${all.length ? 'No Fellows match.' : 'No Fellows yet. Prospective students show here once they finish onboarding.'}</td></tr>`;
   $('#fellows-count').textContent = `${rows.length} of ${all.length} Fellows`;
 }
 
@@ -458,26 +515,41 @@ function followUpsSorted() {
 // "Jordan Sample · Applicant · since Nov 30" with the name opening the record.
 function followWho(f) {
   if (f.kind === 'school') return `${schoolLink(f.school)}${f.contact ? ' · ' + esc(f.contact) : ''} · due ${esc(fmt(f.due))}`;
-  return `${studentLink({id: f.id, first: f.name})} · ${esc(f.status)}${f.since ? ' · since ' + esc(fmt(f.since)) : ''}`;
+  return `${studentLink({id: f.id, first: f.name})} · ${esc(f.status)}${f.since && f.progress !== 'Complete' ? ' · since ' + esc(fmt(f.since)) : ''}`;
 }
 
 function followRow(f) {
   const late = f.kind === 'school' && f.due && f.due.slice(0, 10) < today();
-  const tag = f.kind === 'school' ? (late ? badge('Overdue', 'pink') : badge('School')) : f.custom ? badge('Typed by the team') : '';
+  const tag = (f.progress === 'In progress' ? badge('In progress') : '') + (f.kind === 'school' ? (late ? badge('Overdue', 'pink') : badge('School')) : f.custom ? badge('Typed by the team') : '');
   const open = f.kind === 'school' ? `data-open-school="${esc(f.school)}"` : `data-open-student="${esc(f.id)}"`;
   return `<div class="ws-list-row"><div><strong>${esc(f.action)}</strong><small class="ws-who">${followWho(f)}</small></div><div class="ws-row-end">${tag}<button class="workspace-row-button" ${open} type="button">Open →</button></div></div>`;
 }
 
+const PROGRESS = ['Needs follow-up', 'In progress', 'Complete'];
+const progressKind = p => p === 'Complete' ? 'done' : p === 'In progress' ? 'doing' : 'todo';
+
 function renderFollowUps() {
-  const q = $('#task-search').value, kind = $('#task-kind').value;
-  const rows = followUpsSorted().filter(f => (kind === 'all' || f.kind === kind) && find(q, f.action, f.name, f.school, f.contact, f.status));
+  const q = $('#task-search').value, kind = $('#task-kind').value, show = $('#task-status').value;
+  const rows = followUpsSorted().filter(f => (kind === 'all' || f.kind === kind) && find(q, f.action, f.name, f.school, f.contact, f.status)
+    && (show === 'all' || (show === 'open' ? f.progress !== 'Complete' : f.progress === show)));
+  if (show === 'Complete') rows.sort((a, b) => ((a.updated || a.due || '') < (b.updated || b.due || '') ? 1 : -1));
   $('#workspace-tasks').innerHTML = rows.map(f => {
-    const done = f.kind === 'school' ? `<button class="btn btn-secondary ws-small" data-done-school="${f.row}" data-school="${esc(f.school)}" type="button">Done</button>`
-      : f.custom ? `<button class="btn btn-secondary ws-small" data-done-student="${esc(f.id)}" type="button">Done</button>` : '';
+    const who = f.kind === 'school' ? f.school : f.name;
+    const control = f.history
+      ? `<span class="ws-progress-done">Complete${f.updated ? ' · ' + esc(fmt(f.updated)) : ''}</span>`
+      : `<select class="ws-progress ${progressKind(f.progress)}" aria-label="${esc(`Follow-up progress: ${f.action}, ${who}`)}" data-kind="${f.kind}" ${f.kind === 'school' ? `data-row="${f.row}" data-school="${esc(f.school)}"` : `data-id="${esc(f.id)}"`}>${PROGRESS.map(p => `<option${p === f.progress ? ' selected' : ''}>${p}</option>`).join('')}</select>`;
     const open = f.kind === 'school' ? `data-open-school="${esc(f.school)}"` : `data-open-student="${esc(f.id)}"`;
-    return `<div class="ws-task"><div><strong>${esc(f.action)}</strong><small class="ws-who">${followWho(f)}</small></div>${done}<button class="workspace-row-button" ${open} type="button">Open →</button></div>`;
-  }).join('') || '<div class="workspace-empty"><h3>No follow-ups</h3><p>Nothing is waiting right now.</p></div>';
+    return `<div class="ws-task ${progressKind(f.progress)}"><div><strong>${esc(f.action)}</strong><small class="ws-who">${followWho(f)}${f.progress === 'Complete' && f.updated && !f.history ? ' · completed ' + esc(fmt(f.updated)) : ''}</small></div>${control}<button class="workspace-row-button" ${open} type="button">Open →</button></div>`;
+  }).join('') || `<div class="workspace-empty"><h3>No follow-ups</h3><p>${show === 'Complete' ? 'Nothing has been completed yet.' : 'Nothing is waiting right now.'}</p></div>`;
   $('#tasks-count').textContent = `${rows.length} follow-up${rows.length === 1 ? '' : 's'}`;
+}
+
+async function setProgress(select) {
+  const d = select.dataset, status = select.value;
+  select.disabled = true;
+  const payload = d.kind === 'school' ? {kind: 'school', row: d.row, school: d.school, status} : {kind: 'student', brycId: d.id, status};
+  try { load(await api('setFollowUp', payload)); feedback(`Marked ${status.toLowerCase()}.`); }
+  catch (err) { feedback(err.message, true); select.disabled = false; }
 }
 
 async function completeFollowUp(button, payload) {
@@ -729,15 +801,27 @@ function renderSchool(s) {
 /* ---------- events ---------- */
 
 document.addEventListener('change', e => {
-  if (e.target.id !== 'ws-funnel-year' || !data) return;
-  funnelYear = e.target.value; funnelGrade = ''; renderGoals();
-  $('#ws-funnel-year')?.focus();
+  if (!data || !e.target.closest('#staff')) return;
+  const t = e.target;
+  if (t.id === 'ws-funnel-year') { funnelYear = t.value; funnelGrade = ''; renderGoals(); renderSubnav(); $('#ws-funnel-year')?.focus(); }
+  else if (t.classList.contains('ws-progress')) setProgress(t);
+  else if (t.classList.contains('ws-pick')) {
+    if (t.checked) picked.add(t.dataset.pick); else picked.delete(t.dataset.pick);
+    t.closest('tr').classList.toggle('picked', t.checked);
+    renderBulk($$('#applications-body .ws-pick').length);
+  } else if (t.id === 'ws-pick-all') {
+    $$('#applications-body .ws-pick').forEach(box => { box.checked = t.checked; box.closest('tr').classList.toggle('picked', t.checked); if (t.checked) picked.add(box.dataset.pick); else picked.delete(box.dataset.pick); });
+    renderBulk($$('#applications-body .ws-pick').length);
+  }
 });
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],#ws-funnel-all,#ws-funnel-toggle,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],[data-sub],#ws-bulk-apply,#ws-bulk-clear,#ws-funnel-all,#ws-funnel-toggle,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
   if (!t || !t.closest('#staff') || !data) return;
-  if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
+  if (t.dataset.sub) applySubnav(t.dataset.sub, t.dataset.value);
+  else if (t.id === 'ws-bulk-apply') applyBulk();
+  else if (t.id === 'ws-bulk-clear') { picked.clear(); renderApplications(); }
+  else if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
   else if (t.dataset.funnelGrade) { funnelGrade = funnelGrade === t.dataset.funnelGrade ? '' : t.dataset.funnelGrade; renderGoals(); }
   else if (t.id === 'ws-funnel-all') { funnelGrade = ''; renderGoals(); }
   else if (t.id === 'ws-add-school') openAddSchool();
@@ -750,10 +834,10 @@ document.addEventListener('click', e => {
   else if (t.dataset.doneStudent) completeFollowUp(t, {kind: 'student', brycId: t.dataset.doneStudent});
   else if (t.dataset.doneSchool) completeFollowUp(t, {kind: 'school', row: t.dataset.doneSchool, school: t.dataset.school});
 });
-[['#prospect-search', renderProspects], ['#prospect-kind', renderProspects], ['#fellow-search', renderFellows], ['#fellow-status', renderFellows], ['#fellow-year', renderFellows],
-  ['#application-search', renderApplications], ['#application-status', renderApplications], ['#application-decision', renderApplications], ['#application-year', renderApplications],
-  ['#task-search', renderFollowUps], ['#task-kind', renderFollowUps], ['#schools-search', renderSchools], ['#schools-status', renderSchools], ['#schools-view', renderSchools]]
-  .forEach(([s, fn]) => $(s)?.addEventListener('input', () => data && fn()));
+[['#prospect-search', renderProspects], ['#prospect-kind', renderProspects], ['#fellow-search', renderFellows], ['#fellow-status', renderFellows], ['#fellow-year', renderFellows], ['#fellow-grade', renderFellows],
+  ['#application-search', renderApplications], ['#application-status', renderApplications], ['#application-decision', renderApplications], ['#application-year', renderApplications], ['#application-grade', renderApplications],
+  ['#task-search', renderFollowUps], ['#task-kind', renderFollowUps], ['#task-status', renderFollowUps], ['#schools-search', renderSchools], ['#schools-status', renderSchools], ['#schools-view', renderSchools]]
+  .forEach(([s, fn]) => $(s)?.addEventListener('input', () => { if (data) { fn(); renderSubnav(); } }));
 
 window.BRYCWorkspace = {load, reset, feedback, navigate};
 })();

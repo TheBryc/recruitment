@@ -27,6 +27,13 @@ const STAFF = {
   grades: ['7th', '8th', '9th', '10th', '11th', '12th'],
   fellowStatuses: ['Matriculating', 'RAM Complete'],
   maxSeats: 5000,
+  maxBulk: 500,      // applications updated at once
+
+  // Each follow-up's progress. Students keep theirs in MASTER (Follow-up Status,
+  // Follow-up For = the next action it's about, Follow-up Updated); school
+  // follow-ups in SCHOOL_TOUCHPOINTS (Follow-up Status, with Follow-up Done
+  // checked when complete).
+  followUpStatuses: ['Needs follow-up', 'In progress', 'Complete'],
 
   // The school year in session, read live from the Fellowship sheet (Fellows
   // who are dismissed come off the Master Fellow List). Each summer, point this
@@ -68,7 +75,7 @@ function handleStaff(payload) {
     const staff = requireStaff(ss, user);
     const actions = { load: staffLoad, student: staffStudent, updateStudent: staffUpdateStudent, school: staffSchool,
       addContact: staffAddContact, logTouchpoint: staffLogTouchpoint, completeFollowUp: staffCompleteFollowUp,
-      addSchool: staffAddSchool, saveGoals: staffSaveGoals };
+      addSchool: staffAddSchool, saveGoals: staffSaveGoals, updateStudents: staffUpdateStudents, setFollowUp: staffSetFollowUp };
     const action = actions[payload.staffAction];
     if (!action) throw new PortalError('Unknown request.');
 
@@ -390,6 +397,91 @@ function staffSaveGoals(ss, staff, payload) {
 
 // A follow-up staff typed into Next Action clears; a school follow-up is checked done.
 // Next actions the script sets clear on their own when the student's status changes.
+// Many applications at once: the team reviews them in batches. Only the
+// Application Status changes; families get the same emails as one at a time.
+function staffUpdateStudents(ss, staff, payload) {
+
+  const field = 'Application Status', changes = payload.changes || {};
+  if (Object.keys(changes).some(k => k !== field)) throw new PortalError('Only the application status can be changed for many applications at once.');
+  const value = cleanValue(changes[field]);
+  if (!value || !staffLists(ss).applicationStatus.includes(value)) throw new PortalError('Please choose an application status from the list.');
+  const ids = [...new Set((payload.brycIds || []).map(cleanValue).filter(Boolean))];
+  if (!ids.length) throw new PortalError('Choose at least one application.');
+  if (ids.length > STAFF.maxBulk) throw new PortalError(`Please update ${STAFF.maxBulk} or fewer at a time.`);
+
+  const changed = [];
+  let found = 0;
+  withLock(() => {
+    const master = ss.getSheetByName(CONFIG.masterSheet);
+    const headers = getHeaderMap(master), col = headers[normalizeHeader(field)];
+    const now = new Date(), rows = [];
+    readObjects(master).forEach((r, i) => {
+      const id = cleanValue(r['BRYC ID']);
+      if (!ids.includes(id)) return;
+      found++;
+      const before = cleanValue(r[field]);
+      if (before.toLowerCase() === value.toLowerCase()) return;
+      master.getRange(i + 2, col).setValue(value);
+      rows.push(i + 2);
+      changed.push({ id: id, before: before });
+    });
+    if (changed.length) {
+      appendLog(ss, changed.map(c => ({ Time: now, Staff: staff.email, Action: 'Update students', Record: c.id, Field: field, 'Old Value': c.before, 'New Value': value })));
+      if (EMAIL_COLUMNS.includes(field)) sendStatusEmails(ss, rows);
+    }
+  });
+
+  if (changed.length) syncAfterMasterChange(ss, changed.map(c => c.id));
+  return Object.assign(staffLoad(ss, staff), { updated: changed.length, unchanged: found - changed.length, notFound: ids.length - found });
+}
+
+
+// A follow-up's progress: Needs follow-up, In progress, or Complete.
+function staffSetFollowUp(ss, staff, payload) {
+
+  const status = cleanValue(payload.status);
+  if (!STAFF.followUpStatuses.includes(status)) throw new PortalError('Please choose a follow-up status from the list.');
+  const now = new Date();
+
+  if (payload.kind === 'school') {
+    withLock(() => {
+      const sheet = ss.getSheetByName(STAFF.touchpointsSheet);
+      ensureColumns(sheet, ['Follow-up Status']);
+      const t = readRows(sheet).find(r => r.row === Number(payload.row));
+      if (!t || cleanValue(t.values.School) !== cleanValue(payload.school)) throw new PortalError('We could not find that follow-up. Refresh and try again.');
+      const before = touchpointProgress(t.values);
+      writeRow(sheet, t.row, { 'Follow-up Status': status, 'Follow-up Done': status === 'Complete' });
+      logStaffChange(ss, staff, 'Follow-up', cleanValue(payload.school), 'Follow-up Status', before, status, now);
+    });
+    syncWorkspace(ss);
+    return staffLoad(ss, staff);
+  }
+
+  const id = cleanValue(payload.brycId);
+  withLock(() => {
+    const master = ss.getSheetByName(CONFIG.masterSheet);
+    ['Follow-up Status', 'Follow-up For', 'Follow-up Updated'].forEach(h => ensureHeader(master, h));
+    const record = findMasterRecord(ss, id);
+    if (!record) throw new PortalError('We could not find that Fellow or prospective student.');
+    const action = cleanValue(record.values['Next Action']);
+    if (!action || action === 'No Action') throw new PortalError('There is no next step to follow up on.');
+    const headers = getHeaderMap(master);
+    const before = studentProgress(record.values);
+    setMasterValue(master, record.row, headers, 'Follow-up Status', status);
+    setMasterValue(master, record.row, headers, 'Follow-up For', action);
+    setMasterValue(master, record.row, headers, 'Follow-up Updated', now);
+    logStaffChange(ss, staff, 'Follow-up', id, 'Follow-up Status', before, status, now);
+    // A next step someone typed is done once it's complete, so the automatic one takes over.
+    if (status === 'Complete' && !CONFIG.autoActions.includes(action)) {
+      setMasterValue(master, record.row, headers, 'Next Action', '');
+      recalculateOperationalFields(master, record.row);
+    }
+  });
+  syncAfterMasterChange(ss, [id]);
+  return staffLoad(ss, staff);
+}
+
+
 function staffCompleteFollowUp(ss, staff, payload) {
 
   if (payload.kind === 'school') {
@@ -437,6 +529,7 @@ function studentSummary(r, context) {
     onboarding: cleanValue(r['Onboarding Status']),
     incomeRequired: cleanValue(r['Income Verification Required']), incomeStatus: cleanValue(r['Income Verification Status']),
     ramStatus: cleanValue(r['Current RAM Status']), nextAction: cleanValue(r['Next Action']),
+    followUp: { status: cleanValue(r['Follow-up Status']), about: cleanValue(r['Follow-up For']), updated: isoDate(r['Follow-up Updated']) },
     lastActivity: isoDate(r['Last Activity']), notes: cleanValue(r['RAM Notes']), householdId: cleanValue(r['Household ID'])
   };
 }
@@ -583,18 +676,57 @@ function recruitmentYear(ss) {
 }
 
 
+// `progress` is Needs follow-up, In progress, or Complete. A student's progress
+// is about one next step: when the next step changes, the new one needs
+// follow-up, and the one just completed stays listed as Complete.
 function followUps(ss, students) {
 
-  const list = students.filter(s => s.nextAction && s.nextAction !== 'No Action').map(s => ({
-    kind: 'student', id: s.id, name: [s.first, s.last].filter(Boolean).join(' '), action: s.nextAction,
-    status: s.ramStatus, since: s.lastActivity, custom: !CONFIG.autoActions.includes(s.nextAction)
-  }));
+  const list = [];
+  students.forEach(s => {
+    const name = [s.first, s.last].filter(Boolean).join(' '), f = s.followUp || {};
+    const base = { kind: 'student', id: s.id, name: name, status: s.ramStatus };
+    if (s.nextAction && s.nextAction !== 'No Action') {
+      list.push(Object.assign({}, base, { action: s.nextAction, since: s.lastActivity, custom: !CONFIG.autoActions.includes(s.nextAction),
+        progress: f.about === s.nextAction && STAFF.followUpStatuses.includes(f.status) ? f.status : 'Needs follow-up',
+        updated: f.about === s.nextAction ? f.updated : '' }));
+    }
+    if (f.status === 'Complete' && f.about && f.about !== s.nextAction) {
+      list.push(Object.assign({}, base, { action: f.about, progress: 'Complete', updated: f.updated, history: true }));
+    }
+  });
 
   readRows(ss.getSheetByName(STAFF.touchpointsSheet))
-    .filter(t => !isBlank(t.values.School) && !isBlank(t.values['Follow-up Date']) && !isTrue(t.values['Follow-up Done']))
-    .forEach(t => { const v = touchpointView(t); list.push({ kind: 'school', row: t.row, school: v.school, action: v.nextStep || 'Follow up', contact: v.contact, due: v.followUp }); });
+    .filter(t => !isBlank(t.values.School) && !isBlank(t.values['Follow-up Date']))
+    .forEach(t => {
+      const v = touchpointView(t);
+      list.push({ kind: 'school', row: t.row, school: v.school, action: v.nextStep || 'Follow up', contact: v.contact, due: v.followUp, progress: touchpointProgress(t.values) });
+    });
 
   return list;
+}
+
+
+function studentProgress(values) {
+
+  const status = cleanValue(values['Follow-up Status']);
+  return cleanValue(values['Follow-up For']) === cleanValue(values['Next Action']) && STAFF.followUpStatuses.includes(status) ? status : 'Needs follow-up';
+}
+
+
+function touchpointProgress(values) {
+
+  if (isTrue(values['Follow-up Done'])) return 'Complete';
+  return cleanValue(values['Follow-up Status']) === 'In progress' ? 'In progress' : 'Needs follow-up';
+}
+
+
+// Several STAFF_LOG rows in one write.
+function appendLog(ss, entries) {
+
+  const log = portalSheetWith(ss, STAFF.logSheet, STAFF.headers.STAFF_LOG);
+  const headers = log.getRange(1, 1, 1, log.getLastColumn()).getDisplayValues()[0];
+  const rows = entries.map(e => headers.map(h => (h in e ? (e[h] instanceof Date ? e[h] : cleanValue(e[h])) : '')));
+  log.getRange(log.getLastRow() + 1, 1, rows.length, headers.length).setValues(rows);
 }
 
 

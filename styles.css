@@ -869,3 +869,27 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 @media(max-width:600px){.ws-goals .workspace-panel-head.ws-funnel-head{flex-direction:column;align-items:flex-start;gap:12px}
   .ws-funnel-filters{flex-direction:column;align-items:stretch}.ws-year-pick select{flex:1;min-width:0}.ws-seg{display:flex}.ws-seg button{flex:1;padding:0 8px}}
 .ws-year-pick span{display:inline-flex;align-items:center;height:36px;line-height:1}
+/* Sidebar sub-menus. */
+.ws-subnav{display:grid;gap:2px;margin:2px 0 8px 18px;padding-left:12px;border-left:1px solid #3a3a40}
+.ws-sub{border:0;background:none;text-align:left;font:inherit;font-size:.84rem;font-weight:600;color:#b9b9c0;padding:7px 10px;border-radius:6px;cursor:pointer}
+.ws-sub:hover{color:#fff;background:#232328}
+.ws-sub.chosen{color:#fff;background:#2b2b31;box-shadow:inset 2px 0 0 var(--pink)}
+.ws-sub:focus-visible{outline:2px solid #fff;outline-offset:1px}
+@media(max-width:850px){.ws-subnav{display:none!important}}
+/* Applications: pick rows and update their status together. */
+.ws-pick-cell{width:44px;padding-right:0!important}
+.ws-pick-cell input{width:18px;height:18px;margin:0;accent-color:var(--pink);cursor:pointer}
+.ws-pick-table tr.picked td{background:#fff5f7}
+.ws-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 12px;padding:10px 14px;border:1px solid #e4b9c7;background:#fff7f9;border-radius:9px}
+.ws-bulk strong{font-size:.88rem}
+.ws-bulk .ws-bulk-pick{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:.82rem;font-weight:700;color:#55565c}
+.ws-bulk .ws-bulk-pick select{display:inline-block;width:auto;min-width:180px;margin:0;height:36px;min-height:36px;padding:0 10px;border:1px solid #d8d8dd;border-radius:8px;background:#fff;font-size:.86rem;font-weight:600}
+.ws-bulk-apply{background:var(--ink);color:#fff;border-color:var(--ink)}.ws-bulk-apply:hover{background:#333;color:#fff}
+.ws-bulk-msg{font-size:.82rem;color:var(--pink-text);font-weight:700}
+/* Follow-up progress. */
+.ws-progress{height:34px;border:1px solid #d8d8dd;border-radius:999px;padding:0 12px;font:inherit;font-size:.8rem;font-weight:800;cursor:pointer;background:#fff}
+.ws-progress.todo{background:#fff0f6;color:#a51450;border-color:#f3c3d6}
+.ws-progress.doing{background:#fff7e6;color:#8a5a00;border-color:#f0d9a8}
+.ws-progress.done{background:#e3f5e9;color:#217448;border-color:#b9e2c7}
+.ws-progress-done{font-size:.8rem;font-weight:800;color:#217448;white-space:nowrap}
+.ws-task.done strong{color:#6b6b72}

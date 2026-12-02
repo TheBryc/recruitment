@@ -134,9 +134,19 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.waitForTimeout(1500); // the quiet refresh after saving
   await page.click('[data-staff-tab=followups]');
   ok((await page.textContent('#workspace-tasks')).includes('Send flyers'), 'the school follow-up shows in Follow-ups');
-  await page.click('[data-done-school]');
+  ok(await page.inputValue('#workspace-tasks .ws-progress[data-kind="school"]') === 'Needs follow-up', 'a new follow-up needs follow-up');
+  await page.selectOption('#workspace-tasks .ws-progress[data-kind="school"]', 'In progress');
+  await page.waitForFunction(() => document.querySelector('#workspace-tasks .ws-progress[data-kind="school"]')?.value === 'In progress' && !document.querySelector('#workspace-tasks .ws-progress[data-kind="school"]').disabled, null, {timeout: 8000}).catch(() => {});
+  ok(await page.inputValue('#workspace-tasks .ws-progress[data-kind="school"]') === 'In progress', 'marked in progress');
+  await page.click('.ws-sub[data-value="In progress"]');
+  ok(await page.inputValue('#task-status') === 'In progress' && (await page.textContent('#workspace-tasks')).includes('Send flyers') && !(await page.textContent('#workspace-tasks')).includes('Review Application'), 'the sidebar shows only follow-ups in progress');
+  await page.screenshot({path: `${SHOTS}/w12-followups.png`, fullPage: false});
+  await page.selectOption('#workspace-tasks .ws-progress[data-kind="school"]', 'Complete');
   await page.waitForFunction(() => !document.querySelector('#workspace-tasks').textContent.includes('Send flyers'), null, {timeout: 8000}).catch(() => {});
-  ok(!(await page.textContent('#workspace-tasks')).includes('Send flyers'), 'marked done');
+  ok(!(await page.textContent('#workspace-tasks')).includes('Send flyers'), 'complete: off the in-progress list');
+  await page.click('.ws-sub[data-value="Complete"]');
+  ok((await page.textContent('#workspace-tasks')).includes('Send flyers'), 'and on the complete list');
+  await page.click('.ws-sub[data-value="open"]');
   s = await admin(); ok(s.sheets.SCHOOL_CONTACTS[1][1] === 'Thrive Academy' && s.sheets.SCHOOL_TOUCHPOINTS[1][2] === 'Thrive Academy', 'contact and touchpoint written to RAM HQ');
 
   // Add a school; it opens, and families see it on the forms' school list.
@@ -301,6 +311,45 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.click('#workspace-detail-close');
   await page.click('[data-staff-tab=applications]');
   ok((await page.textContent('#applications-body')).includes('Jordan Sample'), 'and still on Applications (everyone who applied)');
+  // Applications by grade, from the sidebar or the Grade filter.
+  await page.click('.ws-sub[data-sub="app-grade"][data-value="10th"]');
+  ok(await page.inputValue('#application-grade') === '10th' && (await page.textContent('#applications-body')).includes('No applications match'), 'sidebar: 10th grade applications (none)');
+  await page.selectOption('#application-grade', '9th');
+  ok((await page.textContent('#applications-body')).includes('Jordan Sample') && await page.getAttribute('.ws-sub[data-sub="app-grade"][data-value="9th"]', 'aria-current') === 'true', 'Grade filter and sidebar agree');
+  await page.selectOption('#application-grade', 'all');
+  // Fellows by grade.
+  await page.click('[data-staff-tab=fellows]');
+  await page.selectOption('#fellow-grade', '9th');
+  ok((await page.textContent('#fellows-body')).includes('Jordan Sample'), 'Fellows: 9th grade');
+  await page.selectOption('#fellow-grade', '12th');
+  ok((await page.textContent('#fellows-body')).includes('No Fellows match'), 'Fellows: 12th grade (none)');
+  await page.selectOption('#fellow-grade', 'all');
+  // Overview years from the sidebar.
+  await page.click('[data-staff-tab=overview]');
+  await page.click('.ws-sub[data-sub="year"][data-value="session"]');
+  ok(await page.inputValue('#ws-funnel-year') === 'session' && (await page.textContent('#ws-goals .workspace-subtitle')).includes('IN SESSION'), 'sidebar: 2026–2027');
+  await page.click('.ws-sub[data-sub="year"][data-value="recruit"]');
+  // Update many applications' status at once.
+  await admin({op: 'apply', count: 3});
+  await page.click('#ws-refresh');
+  await page.waitForFunction(() => /^Loaded/.test(document.querySelector('#ws-loaded').textContent), null, {timeout: 8000}).catch(() => {});
+  await page.click('[data-staff-tab=applications]');
+  ok(await page.isHidden('#ws-bulk'), 'no bulk bar until something is checked');
+  await page.selectOption('#application-status', 'Submitted');
+  const shownRows = await page.$$eval('#applications-body .ws-pick', b => b.length);
+  await page.check('#ws-pick-all');
+  ok(await page.isVisible('#ws-bulk') && (await page.textContent('#ws-bulk-count')) === `${shownRows} selected`, 'select all shown: ' + shownRows);
+  await page.selectOption('#ws-bulk-status', 'Under review');
+  await page.screenshot({path: `${SHOTS}/w13-bulk.png`, fullPage: false});
+  const mailsBefore = (await admin()).mails.length;
+  await page.click('#ws-bulk-apply');
+  await page.waitForFunction(() => /Updated/.test(document.querySelector('#workspace-feedback').textContent), null, {timeout: 15000}).catch(() => {});
+  ok((await page.textContent('#workspace-feedback')).includes(`Updated ${shownRows} applications to Under review`), 'bulk update: ' + await page.textContent('#workspace-feedback'));
+  s = await admin(); M = s.sheets.MASTER;
+  ok(M.slice(1).filter(r => r[M[0].indexOf('Application Status')] === 'Under review').length >= shownRows, 'MASTER updated');
+  ok(s.mails.length - mailsBefore === shownRows, 'each family told the application is under review: ' + (s.mails.length - mailsBefore));
+  ok(await page.isHidden('#ws-bulk'), 'selection cleared after saving');
+  await page.selectOption('#application-status', 'all');
   await page.screenshot({path: `${SHOTS}/w8-applications.png`, fullPage: false});
 
   // 5. Phone layout.
