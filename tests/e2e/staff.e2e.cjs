@@ -228,7 +228,8 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   // Campus goals.
   await page.click('[data-funnel-campus="Downtown"]');
   ok(await funnelRow('9th') === '50 10 40 2 1 1 1 0 39 0%', 'Downtown: 9th grade goal 40, Jordan and Riley (Riley hasn\'t applied): ' + await funnelRow('9th'));
-  ok((await page.textContent('[data-funnel-campus="Airline"]')).includes('0 of 27 onboarded'), 'each campus shows its progress');
+  await page.click('[data-funnel-campus="Airline"]');
+  ok((await funnelRow('Total')).startsWith('50 23 27 '), 'Airline: its own seats, returning, and goal: ' + await funnelRow('Total'));
   await page.click('[data-funnel-campus="all"]');
   // A grade in the graph.
   await page.click('.ws-grade[data-funnel-grade="9th"]');

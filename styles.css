@@ -766,11 +766,6 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-goals{margin:10px 0 20px}
 .ws-goals .workspace-panel-head{margin-bottom:16px}
 /* Recruitment funnel: campus switch, graph, stats, and the table by grade. */
-.ws-segmented{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
-.ws-segmented button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid #dcdce1;background:#fff;border-radius:9px;padding:9px 14px;font:inherit;color:var(--ink);cursor:pointer;text-align:left}
-.ws-segmented button strong{font-size:.88rem}.ws-segmented button small{font-size:.74rem;color:#6b6b72}
-.ws-segmented button:hover{border-color:#b9b9c0}
-.ws-segmented button[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:#fafafb}
 .ws-funnel-top{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:16px;margin-bottom:18px}
 .ws-funnel-chart{border:1px solid #ececef;border-radius:10px;padding:16px 18px}
 .ws-funnel-chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px}
@@ -820,7 +815,7 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 @media(max-width:600px){.ws-funnel-plot{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.ws-funnel-plot.has-goal{padding-top:0}.ws-stage-name{grid-column:1}.ws-stage-figure{grid-column:2}.ws-stage-bar{grid-column:1/-1;margin-bottom:8px}.ws-goal-mark{display:none}
   .ws-stage-name.r1,.ws-stage-figure.r1{grid-row:1}.ws-stage-bar.r1{grid-row:2}.ws-stage-name.r2,.ws-stage-figure.r2{grid-row:3}.ws-stage-bar.r2{grid-row:4}
   .ws-stage-name.r3,.ws-stage-figure.r3{grid-row:5}.ws-stage-bar.r3{grid-row:6}.ws-stage-name.r4,.ws-stage-figure.r4{grid-row:7}.ws-stage-bar.r4{grid-row:8}
-  .ws-funnel-stats{grid-template-columns:1fr}.ws-add-school{width:100%}.ws-segmented button{flex:1 1 140px}}
+  .ws-funnel-stats{grid-template-columns:1fr}.ws-add-school{width:100%}}
 
 .ws-funnel-table tbody th,.ws-funnel-table tfoot th{text-transform:none;letter-spacing:0;font-size:.9rem;color:var(--ink);background:transparent;font-weight:800}
 .ws-funnel-table thead tr:not(.ws-group-row) th{text-align:right}.ws-funnel-table thead tr:not(.ws-group-row) th:first-child{text-align:left}
@@ -851,12 +846,26 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .ws-over{color:var(--pink-text);font-weight:800}
 .ws-note-warning{color:var(--pink-text)!important;font-weight:700}
 @media(max-width:600px){.ws-seat-plot{grid-template-columns:44px minmax(0,1fr)}.ws-seat-plot .ws-stage-figure{display:none}.ws-legend{margin-top:6px}}
-.ws-head-actions{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;justify-content:flex-end}
-.ws-year-pick{font-size:.75rem;font-weight:800;color:#585860}
-.ws-year-pick select{display:block;margin-top:5px;height:42px;min-width:250px;border:1px solid #d8d8dd;border-radius:6px;padding:8px 12px;background:#fff;font:inherit;font-size:.89rem;font-weight:600;color:var(--ink)}
-@media(max-width:600px){.ws-head-actions{width:100%;justify-content:space-between}.ws-year-pick{flex:1 1 100%}.ws-year-pick select{width:100%;min-width:0}}
 /* The goals section hides and shows. */
-.ws-collapse{display:inline-flex;align-items:center;gap:6px;border:1px solid #d8d8dd;background:#fff;border-radius:6px;height:42px;padding:0 14px;font:inherit;font-size:.82rem;font-weight:800;color:var(--ink);cursor:pointer}
-.ws-collapse:hover{border-color:#b9b9c0}
 .ws-funnel-summary{margin:6px 0 0;font-size:.86rem;color:#55565c;font-weight:600}
 #ws-goals:has(.ws-funnel-body[hidden]) .workspace-panel-head{margin-bottom:0}
+/* Funnel header and filters: title on the left, two matching buttons on the right,
+   then one row with the year and the campus. */
+.ws-goals .workspace-panel-head.ws-funnel-head{align-items:center;margin-bottom:18px}
+.ws-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.ws-tool-button{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border:1px solid #d8d8dd;background:#fff;border-radius:8px;font:inherit;font-size:.82rem;font-weight:700;color:var(--ink);cursor:pointer;white-space:nowrap}
+.ws-tool-button:hover{border-color:#a9a9b0;background:#fafafb}
+.ws-tool-button:focus-visible,.ws-seg button:focus-visible,.ws-year-pick select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.ws-chevron{width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
+.ws-chevron.up{transform:translateY(2px) rotate(-135deg)}
+.ws-funnel-filters{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 18px}
+.ws-year-pick{display:inline-flex;align-items:center;gap:10px;font-size:.8rem;font-weight:700;color:#55565c;margin:0}
+.ws-year-pick select{display:inline-block;width:auto;margin:0;height:36px;min-height:36px;min-width:230px;border:1px solid #d8d8dd;border-radius:8px;padding:0 12px;background:#fff;font:inherit;font-size:.86rem;font-weight:700;color:var(--ink);cursor:pointer}
+.ws-seg{display:inline-flex;border:1px solid #d8d8dd;border-radius:8px;overflow:hidden;background:#fff}
+.ws-seg button{height:34px;padding:0 16px;border:0;border-left:1px solid #d8d8dd;background:#fff;font:inherit;font-size:.84rem;font-weight:700;color:#3a3b40;cursor:pointer;white-space:nowrap}
+.ws-seg button:first-child{border-left:0}
+.ws-seg button:hover{background:#f6f6f7}
+.ws-seg button[aria-pressed="true"]{background:#161616;color:#fff}
+@media(max-width:600px){.ws-goals .workspace-panel-head.ws-funnel-head{flex-direction:column;align-items:flex-start;gap:12px}
+  .ws-funnel-filters{flex-direction:column;align-items:stretch}.ws-year-pick select{flex:1;min-width:0}.ws-seg{display:flex}.ws-seg button{flex:1;padding:0 8px}}
+.ws-year-pick span{display:inline-flex;align-items:center;height:36px;line-height:1}

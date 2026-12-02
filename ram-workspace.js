@@ -132,12 +132,18 @@ const funnelBody = html => `<div class="ws-funnel-body" id="ws-funnel-body"${fun
 function funnelHead(editing, summary) {
   const session = funnelYear === 'session', f = session ? data.inSession : data.funnel;
   const admin = data.me?.role === 'Admin', hasGoals = Object.keys(f.targets).length > 0;
-  const button = admin && !editing ? `<button class="workspace-text-button" id="ws-edit-goals" type="button">${hasGoals ? (session ? 'Edit seats' : 'Edit goals') : (session ? 'Set seats' : 'Set goals')}</button>` : '';
+  const button = admin && !editing ? `<button class="ws-tool-button" id="ws-edit-goals" type="button">${hasGoals ? (session ? 'Edit seats' : 'Edit goals') : (session ? 'Set seats' : 'Set goals')}</button>` : '';
   const kicker = session ? `${f.year.toUpperCase()} · ${dashYear(f.programYear)} IN SESSION` : `${f.year.toUpperCase()} RECRUITMENT FUNNEL · ${dashYear(f.programYear)}`;
   const title = editing ? (session ? 'Seats' : 'Seats and Returning Fellows') : (session ? 'Fellows Now' : 'Progress to Goal');
-  const toggle = editing ? '' : `<button class="ws-collapse" id="ws-funnel-toggle" type="button" aria-expanded="${!funnelCollapsed}" aria-controls="ws-funnel-body">${funnelCollapsed ? 'Show' : 'Hide'}<span aria-hidden="true">${funnelCollapsed ? '▾' : '▴'}</span></button>`;
+  const toggle = editing ? '' : `<button class="ws-tool-button" id="ws-funnel-toggle" type="button" aria-expanded="${!funnelCollapsed}" aria-controls="ws-funnel-body">${funnelCollapsed ? 'Show' : 'Hide'}<span class="ws-chevron${funnelCollapsed ? '' : ' up'}" aria-hidden="true"></span></button>`;
   const brief = funnelCollapsed && summary ? `<p class="ws-funnel-summary">${esc(summary)}</p>` : '';
-  return `<div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(kicker)}</div><h3>${title}</h3>${brief}</div><div class="ws-head-actions">${editing ? '' : yearPicker()}${button}${toggle}</div></div>`;
+  return `<div class="workspace-panel-head ws-funnel-head"><div><div class="workspace-subtitle">${esc(kicker)}</div><h3>${title}</h3>${brief}</div><div class="ws-head-actions">${button}${toggle}</div></div>`;
+}
+
+// One row of filters above the graph: the year, then the campus.
+function funnelFilters(campuses) {
+  const list = ['all'].concat(campuses).map(c => `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}">${c === 'all' ? 'All campuses' : esc(c)}</button>`).join('');
+  return `<div class="ws-funnel-filters">${yearPicker()}<div class="ws-seg" role="group" aria-label="Campus">${list}</div></div>`;
 }
 
 // Which recruitment year: 2027-2028 (recruiting) or 2026-2027 (in session,
@@ -146,7 +152,7 @@ function yearPicker() {
   const s = data.inSession, r = data.funnel;
   if (!s) return '';
   const option = (key, text) => `<option value="${key}"${funnelYear === key ? ' selected' : ''}>${esc(text)}</option>`;
-  return `<label class="ws-year-pick">Recruitment year<select id="ws-funnel-year">${option('recruit', `${dashYear(r.programYear)} · Recruiting`)}${option('session', `${dashYear(s.programYear)} · In session${s.fellows ? ` (${num(s.fellows.total)} Fellows)` : ''}`)}</select></label>`;
+  return `<label class="ws-year-pick"><span>Year</span><select id="ws-funnel-year" aria-label="Recruitment year">${option('recruit', `${dashYear(r.programYear)} · Recruiting`)}${option('session', `${dashYear(s.programYear)} · In session${s.fellows ? ` (${num(s.fellows.total)} Fellows)` : ''}`)}</select></label>`;
 }
 
 function renderGoals() {
@@ -162,15 +168,9 @@ function renderGoals() {
   const focus = funnelGrade ? rows.find(r => r.grade === funnelGrade) : total;
   const where = `${funnelGrade ? funnelGrade + ' grade' : 'All grades'} · ${funnelCampus === 'all' ? 'all campuses' : funnelCampus}`;
 
-  // Campus switch, with each campus's progress.
-  const campuses = ['all'].concat(f.campuses).map(c => {
-    const t = funnelTotal(f.grades.map(g => funnelRow(g, c)));
-    return `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}"><strong>${c === 'all' ? 'All campuses' : esc(c)}</strong><small>${t.goal ? `${num(t.onboarded)} of ${num(t.goal)} onboarded` : `${num(t.onboarded)} onboarded`}</small></button>`;
-  }).join('');
-
   const summary = total.goal ? `${num(total.onboarded)} of ${num(total.goal)} onboarded · ${num(total.needed)} apps needed` : `${num(total.prospects)} prospective students · ${num(total.applied)} applied`;
   box.innerHTML = funnelHead(false, summary) + funnelBody(
-    `<div class="ws-segmented" role="group" aria-label="Campus">${campuses}</div>`
+    funnelFilters(f.campuses)
     + `<div class="ws-funnel-top">${funnelChart(focus, where)}${funnelStats(focus)}</div>`
     + funnelTable(rows, total) + funnelNotes());
 }
@@ -205,13 +205,9 @@ function sessionTotal(rows) {
 function renderSession() {
   const s = data.inSession, box = $('#ws-goals');
   const rows = s.grades.map(g => sessionRow(g, funnelCampus)), total = sessionTotal(rows);
-  const campuses = ['all'].concat(s.campuses).map(c => {
-    const t = sessionTotal(s.grades.map(g => sessionRow(g, c)));
-    return `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}"><strong>${c === 'all' ? 'All campuses' : esc(c)}</strong><small>${num(t.fellows)} Fellow${t.fellows === 1 ? '' : 's'}${t.seats ? ` · ${num(t.open)} open` : ''}</small></button>`;
-  }).join('');
   const summary = `${num(total.fellows)} Fellow${total.fellows === 1 ? '' : 's'}${total.seats ? ` · ${num(total.open)} open seats` : ''}`;
   box.innerHTML = funnelHead(false, summary) + funnelBody(
-    `<div class="ws-segmented" role="group" aria-label="Campus">${campuses}</div>`
+    funnelFilters(s.campuses)
     + (s.fellows ? `<div class="ws-funnel-top">${sessionChart(rows)}${sessionStats(total)}</div>` : '')
     + sessionTable(rows, total) + sessionNotes());
 }
