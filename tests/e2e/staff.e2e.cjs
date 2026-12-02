@@ -88,6 +88,7 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.click('#prospects-body .ws-name:text("Riley Lane")');
   await page.waitForFunction(() => document.querySelector('#workspace-detail-content h2')?.textContent === 'Riley Lane', null, {timeout: 8000}).catch(() => {});
   ok(await page.isVisible('#workspace-detail') && await page.textContent('#workspace-detail-content h2') === 'Riley Lane', 'clicking a student\'s name opens their record');
+  ok(await page.textContent('#workspace-detail-kind') === 'PROSPECTIVE STUDENT', 'not a Fellow yet: a prospective student');
   await page.click('#workspace-detail-close');
   await page.click('[data-staff-tab=fellows]');
   ok((await page.textContent('#fellows-body')).includes('No Fellows yet'), 'no Fellows before anyone finishes onboarding');
@@ -207,11 +208,21 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   await page.waitForSelector('.ws-funnel-stats', {timeout: 8000});
   ok(await funnelRow('9th') === '50 50 100 33 67 3 2 1 1 0 66 0%', '9th grade: seats, returning, goal, pipeline, apps needed, onboarding: ' + await funnelRow('9th'));
   ok(await funnelRow('Total') === '75 50 125 33 92 3 2 1 1 0 91 0%', 'totals: ' + await funnelRow('Total'));
-  ok((await page.textContent('.ws-funnel-stats')).includes('91') && (await page.textContent('.ws-funnel-stats')).includes('0 of 92 new students'), 'apps needed and onboarding complete');
+  ok((await page.textContent('.ws-funnel-stats')).includes('91') && (await page.textContent('.ws-funnel-stats')).includes('0 of 92 new Fellows'), 'apps needed and onboarding complete');
   ok((await page.textContent('.ws-funnel-stats')).includes('2 prospects haven\'t applied yet'), 'next to apps needed: how many could still apply');
   ok((await page.textContent('.ws-stage-figure.r1')).includes('2 haven\'t applied'), 'the graph says how many prospects haven\'t applied');
-  ok((await page.textContent('.ws-goals-note')).includes('1 student has no campus yet'), 'Sam has no campus yet');
+  ok((await page.textContent('.ws-goals-note')).includes('1 prospective student has no campus yet'), 'Sam has no campus yet');
   ok((await page.textContent('.ws-goals-note')).includes('set by Forrest Middlebrook'), 'who set them');
+  ok(await page.textContent('#ws-goals h3') === 'Progress to Goal' && await page.textContent('.ws-funnel-chart-head strong') === 'Where We Are', 'headings in title case');
+  ok((await page.textContent('.ws-funnel-table thead')).includes('Prospects this Year') && (await page.textContent('.ws-funnel-table thead')).includes('New Fellows'), 'column names');
+  // The goals section hides and shows, with a one-line summary while hidden.
+  await page.click('#ws-funnel-toggle');
+  ok(await page.isHidden('#ws-funnel-body') && await page.getAttribute('#ws-funnel-toggle', 'aria-expanded') === 'false', 'the goals section hides');
+  ok(await page.textContent('.ws-funnel-summary') === '0 of 92 onboarded · 91 apps needed', 'summary while hidden: ' + await page.textContent('.ws-funnel-summary'));
+  ok(await page.evaluate(() => localStorage.getItem('bryc-ws-funnel-collapsed')) === '1', 'remembered in this browser');
+  await page.screenshot({path: `${SHOTS}/w11-goals-hidden.png`, fullPage: false});
+  await page.click('#ws-funnel-toggle');
+  ok(await page.isVisible('#ws-funnel-body') && !(await page.$('.ws-funnel-summary')), 'and shows again');
   s = await admin(); const GH = s.sheets.GOALS[0], g9 = s.sheets.GOALS.find(r => r[GH.indexOf('Grade')] === '9th');
   ok(g9 && [g9[GH.indexOf('Downtown Capacity')], g9[GH.indexOf('Airline Capacity')], g9[GH.indexOf('Downtown Returning')], g9[GH.indexOf('Airline Returning')]].join() === '50,50,10,23', 'saved on the GOALS tab');
   // Campus goals.
@@ -283,6 +294,10 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok((await funnelRow('9th')).endsWith('1 66 1%'), 'Jordan counts as onboarded: ' + await funnelRow('9th'));
   await page.click('[data-staff-tab=fellows]');
   ok((await page.textContent('#fellows-body')).includes('Jordan Sample'), 'Jordan is on the Fellows tab');
+  await page.click('#fellows-body .ws-name');
+  await page.waitForFunction(() => document.querySelector('#workspace-detail-kind')?.textContent === 'FELLOW', null, {timeout: 8000}).catch(() => {});
+  ok(await page.textContent('#workspace-detail-kind') === 'FELLOW', 'after onboarding, the record says Fellow');
+  await page.click('#workspace-detail-close');
   await page.click('[data-staff-tab=applications]');
   ok((await page.textContent('#applications-body')).includes('Jordan Sample'), 'and still on Applications (everyone who applied)');
   await page.screenshot({path: `${SHOTS}/w8-applications.png`, fullPage: false});

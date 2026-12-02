@@ -134,7 +134,7 @@ function workspaceData(ss) {
 function staffStudent(ss, staff, payload) {
 
   const student = studentDetail(ss, cleanValue(payload.brycId));
-  if (!student) throw new PortalError('We could not find that student.');
+  if (!student) throw new PortalError('We could not find that Fellow or prospective student.');
   return { student: student };
 }
 
@@ -208,7 +208,7 @@ function staffUpdateStudent(ss, staff, payload) {
     const master = ss.getSheetByName(CONFIG.masterSheet);
     if ('BRYC Campus' in clean) ensureHeader(master, 'BRYC Campus');
     const found = findMasterRecord(ss, id);
-    if (!found) throw new PortalError('We could not find that student.');
+    if (!found) throw new PortalError('We could not find that Fellow or prospective student.');
     const headers = getHeaderMap(master), row = found.row;
     const before = field => getMasterValue(master, row, headers, field);
 
@@ -406,9 +406,9 @@ function staffCompleteFollowUp(ss, staff, payload) {
 
   const id = cleanValue(payload.brycId);
   const found = findMasterRecord(ss, id);
-  if (!found) throw new PortalError('We could not find that student.');
+  if (!found) throw new PortalError('We could not find that Fellow or prospective student.');
   const action = cleanValue(found.values['Next Action']);
-  if (CONFIG.autoActions.includes(action)) throw new PortalError("This next step clears on its own when the student's status changes.");
+  if (CONFIG.autoActions.includes(action)) throw new PortalError("This next step clears on its own when their status changes.");
   staffUpdateStudent(ss, staff, { brycId: id, changes: { 'Next Action': '' } });
   return staffLoad(ss, staff);
 }
