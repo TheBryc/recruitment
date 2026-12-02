@@ -95,7 +95,7 @@ const schoolLink = name => `<button class="ws-name" data-open-school="${esc(name
 // and campus (set by Admins, saved on the GOALS tab) give the goal for new
 // students; the pipeline counts come from MASTER (Staff.gs works out each
 // student's grade for the recruitment year and their campus).
-let funnelCampus = 'all', funnelGrade = '';
+let funnelCampus = 'all', funnelGrade = '', funnelYear = 'recruit';   // 'recruit' (2027-2028) or 'session' (2026-2027)
 const STAGES = [['prospects', 'Prospects this year', 'Referred, asked for info, or applied'], ['applied', 'Applied', 'Submitted an application'],
   ['admitted', 'Admitted', 'Offered a spot'], ['onboarded', 'Onboarded', 'Finished onboarding']];
 const sum = list => list.reduce((a, b) => a + (Number(b) || 0), 0);
@@ -122,9 +122,20 @@ function funnelTotal(rows) {
 }
 
 function funnelHead(editing) {
-  const f = data.funnel, admin = data.me?.role === 'Admin', hasGoals = Object.keys(f.targets).length > 0;
-  const button = admin && !editing ? `<button class="workspace-text-button" id="ws-edit-goals" type="button">${hasGoals ? 'Edit goals' : 'Set goals'}</button>` : '';
-  return `<div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(f.year.toUpperCase())} RECRUITMENT FUNNEL · ${esc(dashYear(f.programYear))}</div><h3>${editing ? 'Seats and returning Fellows' : 'Progress to goal'}</h3></div>${button}</div>`;
+  const session = funnelYear === 'session', f = session ? data.inSession : data.funnel;
+  const admin = data.me?.role === 'Admin', hasGoals = Object.keys(f.targets).length > 0;
+  const button = admin && !editing ? `<button class="workspace-text-button" id="ws-edit-goals" type="button">${hasGoals ? (session ? 'Edit seats' : 'Edit goals') : (session ? 'Set seats' : 'Set goals')}</button>` : '';
+  const kicker = session ? `${f.year.toUpperCase()} · ${dashYear(f.programYear)} IN SESSION` : `${f.year.toUpperCase()} RECRUITMENT FUNNEL · ${dashYear(f.programYear)}`;
+  const title = editing ? (session ? 'Seats' : 'Seats and returning Fellows') : (session ? 'Fellows now' : 'Progress to goal');
+  return `<div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(kicker)}</div><h3>${title}</h3></div>${button}</div>`;
+}
+
+// 2027-2028 (recruiting) or 2026-2027 (in session, live from the Fellowship sheet).
+function yearSwitch() {
+  const s = data.inSession, r = data.funnel;
+  if (!s) return '';
+  const button = (key, label, sub) => `<button type="button" data-funnel-year="${key}" aria-pressed="${funnelYear === key}"><strong>${esc(label)}</strong><small>${esc(sub)}</small></button>`;
+  return `<div class="ws-segmented ws-years" role="group" aria-label="School year">${button('recruit', dashYear(r.programYear), 'Recruiting')}${button('session', dashYear(s.programYear), s.fellows ? `In session · ${num(s.fellows.total)} Fellows` : 'In session')}</div>`;
 }
 
 function renderGoals() {
@@ -132,7 +143,9 @@ function renderGoals() {
   if (!f) { box.hidden = true; return; }
   box.hidden = false;
   if (editingGoals) { if (!$('#ws-goals-form')) renderGoalsEditor(); return; }   // don't wipe what they're typing
+  if (funnelYear === 'session' && !data.inSession) funnelYear = 'recruit';
   if (funnelCampus !== 'all' && !f.campuses.includes(funnelCampus)) funnelCampus = 'all';
+  if (funnelYear === 'session') return renderSession();
   const rows = f.grades.map(g => funnelRow(g, funnelCampus)), total = funnelTotal(rows);
   if (funnelGrade && !f.grades.includes(funnelGrade)) funnelGrade = '';
   const focus = funnelGrade ? rows.find(r => r.grade === funnelGrade) : total;
@@ -144,10 +157,110 @@ function renderGoals() {
     return `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}"><strong>${c === 'all' ? 'All campuses' : esc(c)}</strong><small>${t.goal ? `${num(t.onboarded)} of ${num(t.goal)} onboarded` : `${num(t.onboarded)} onboarded`}</small></button>`;
   }).join('');
 
-  box.innerHTML = funnelHead(false)
+  box.innerHTML = funnelHead(false) + yearSwitch()
     + `<div class="ws-segmented" role="group" aria-label="Campus">${campuses}</div>`
     + `<div class="ws-funnel-top">${funnelChart(focus, where)}${funnelStats(focus)}</div>`
     + funnelTable(rows, total) + funnelNotes();
+}
+
+/* ---------- the year in session ---------- */
+
+// Seats (GOALS tab) against the Fellows enrolled now (the Fellowship sheet's
+// Master Fellow List, read live by Staff.gs), by grade and campus.
+const gradeLabel = g => { const n = Number((String(g || '').match(/\d{1,2}/) || [])[0]); return n ? n + 'th' : ''; };
+
+function sessionRow(grade, campus) {
+  const s = data.inSession, t = s.targets[grade] || {}, counts = s.fellows?.counts?.[grade] || {};
+  const camps = campus === 'all' ? s.campuses : [campus], seats = c => Number(t[c]?.capacity) || 0;
+  const pick = k => sum((campus === 'all' ? Object.keys(counts) : [campus]).map(c => counts[c]?.[k]));
+  const r = {grade, capacity: Object.fromEntries(s.campuses.map(c => [c, seats(c)])), seats: sum(camps.map(seats)), returning: pick('returning'), fresh: pick('new')};
+  r.fellows = r.returning + r.fresh;
+  r.goal = Math.max(0, r.seats - r.returning);
+  r.open = r.seats - r.fellows;
+  r.applied = data.students.filter(x => x.year === s.programYear && x.applied && gradeLabel(x.grade) === grade && (campus === 'all' || x.campus === campus)).length;
+  return r;
+}
+
+function sessionTotal(rows) {
+  const t = {grade: 'Total', capacity: {}};
+  data.inSession.campuses.forEach(c => { t.capacity[c] = sum(rows.map(r => r.capacity[c])); });
+  ['seats', 'returning', 'fresh', 'fellows', 'goal', 'applied'].forEach(k => { t[k] = sum(rows.map(r => r[k])); });
+  // A grade over capacity doesn't free seats in another grade.
+  t.open = sum(rows.map(r => Math.max(0, r.open))); t.over = sum(rows.map(r => r.seats ? Math.max(0, -r.open) : 0));
+  return t;
+}
+
+function renderSession() {
+  const s = data.inSession, box = $('#ws-goals');
+  const rows = s.grades.map(g => sessionRow(g, funnelCampus)), total = sessionTotal(rows);
+  const campuses = ['all'].concat(s.campuses).map(c => {
+    const t = sessionTotal(s.grades.map(g => sessionRow(g, c)));
+    return `<button type="button" data-funnel-campus="${esc(c)}" aria-pressed="${c === funnelCampus}"><strong>${c === 'all' ? 'All campuses' : esc(c)}</strong><small>${num(t.fellows)} Fellow${t.fellows === 1 ? '' : 's'}${t.seats ? ` · ${num(t.open)} open` : ''}</small></button>`;
+  }).join('');
+  box.innerHTML = funnelHead(false) + yearSwitch()
+    + `<div class="ws-segmented" role="group" aria-label="Campus">${campuses}</div>`
+    + (s.fellows ? `<div class="ws-funnel-top">${sessionChart(rows)}${sessionStats(total)}</div>` : '')
+    + sessionTable(rows, total) + sessionNotes();
+}
+
+// Seats filled: returning and new Fellows stacked against each grade's seats.
+function sessionChart(rows) {
+  const shown = rows.filter(r => r.seats || r.fellows);
+  const max = Math.max(1, ...shown.map(r => Math.max(r.seats, r.fellows)));
+  const at = n => (n / max * 100).toFixed(1) + '%';
+  const where = funnelCampus === 'all' ? 'All campuses' : funnelCampus;
+  const body = shown.map((r, i) => {
+    const status = !r.seats ? 'No seats set' : r.open >= 0 ? `${num(r.open)} open` : `${num(-r.open)} over`;
+    const said = `${r.grade} grade: ${r.fellows} Fellows (${r.returning} returning, ${r.fresh} new)${r.seats ? ` in ${r.seats} seats, ${status}` : ''}`;
+    return `<div class="ws-seat-name" style="grid-row:${i + 1}"><strong>${esc(r.grade)}</strong></div>
+      <div class="ws-seat-bar" style="grid-row:${i + 1}" tabindex="0" role="img" aria-label="${esc(said)}">
+        ${r.seats ? `<span class="ws-seat-track" style="width:${at(r.seats)}"></span>` : ''}
+        <i class="ret" style="width:${at(r.returning)}"></i><i class="new" style="left:${at(r.returning)};width:${at(r.fresh)}"></i>
+        <span class="ws-stage-tip" aria-hidden="true">${num(r.returning)} returning · ${num(r.fresh)} new${r.seats ? ` · ${status}` : ''}</span></div>
+      <div class="ws-stage-figure" style="grid-row:${i + 1}"><strong>${num(r.fellows)}${r.seats ? `<small> of ${num(r.seats)}</small>` : ''}</strong><span>${esc(status)}</span></div>`;
+  }).join('');
+  return `<div class="ws-funnel-chart"><div class="ws-funnel-chart-head"><div><strong>Seats filled</strong><span>${esc(where)} · by grade</span></div>
+    <div class="ws-legend" aria-hidden="true"><span><i class="ret"></i>Returning</span><span><i class="new"></i>New</span><span><i class="open"></i>Open seats</span></div></div>
+    <div class="ws-seat-plot">${body || '<p class="ws-empty-line">No Fellows yet.</p>'}</div></div>`;
+}
+
+function sessionStats(t) {
+  const full = t.seats ? Math.round(t.fellows / t.seats * 100) : null, met = pctOf(t.fresh, t.goal);
+  return `<div class="ws-funnel-stats">
+    <div class="ws-stat"><span>Open seats</span><strong>${t.seats ? num(t.open) : '–'}</strong><small>${t.seats ? `${num(t.fellows)} Fellows in ${num(t.seats)} seats (${full}% full)${t.over ? `. ${num(t.over)} over capacity in some grades.` : ''}` : 'Set seats to see this'}</small></div>
+    <div class="ws-stat"><span>New-student goal</span><strong>${t.goal ? met + '%' : '–'}</strong><small>${t.goal ? `${num(t.fresh)} new Fellows of ${num(t.goal)} (seats minus returning)` : `${num(t.fresh)} new Fellows`}</small>${t.goal ? `<i class="ws-stat-meter"><b style="width:${Math.min(100, met)}%"></b></i>` : ''}</div>
+  </div>`;
+}
+
+function sessionTable(rows, total) {
+  const s = data.inSession, all = funnelCampus === 'all';
+  const capacity = all ? s.campuses.map(c => [c, r => r.capacity[c]]).concat([['Total', r => r.seats]]) : [['Seats', r => r.seats]];
+  const open = r => !r.seats ? '<span class="ws-dash">–</span>' : r.open < 0 ? `<span class="ws-over">${num(-r.open)} over</span>` : num(r.open);
+  const met = r => r.goal ? `<div class="ws-cell-meter"><span>${pctOf(r.fresh, r.goal)}%</span><i><b style="width:${Math.min(100, pctOf(r.fresh, r.goal))}%"></b></i></div>` : '<span class="ws-dash">–</span>';
+  const cells = (r, isTotal) => capacity.map(([, get], i) => `<td class="${i === 0 ? 'g-start' : ''}">${num(get(r))}</td>`).join('')
+    + `<td class="g-start">${num(r.returning)}</td><td>${num(r.fresh)}</td><td><strong>${num(r.fellows)}</strong></td>`
+    + `<td class="g-start">${r.seats ? num(r.goal) : '<span class="ws-dash">–</span>'}</td><td class="ws-pct">${met(r)}</td>`
+    + `<td class="g-start">${isTotal ? (r.seats ? num(r.open) + (r.over ? `<small class="ws-over"> +${num(r.over)} over</small>` : '') : '<span class="ws-dash">–</span>') : open(r)}</td><td class="g-start">${num(r.applied)}</td>`;
+  return `<div class="workspace-table-wrap ws-funnel-wrap"><table class="workspace-table ws-funnel-table">
+    <thead><tr class="ws-group-row"><th></th><th class="g-start" colspan="${capacity.length}">Capacity</th><th class="g-start" colspan="3">Fellows now</th><th class="g-start" colspan="2">New-student goal</th><th class="g-start">Seats</th><th class="g-start">Mid-year</th></tr>
+    <tr><th>Grade</th>${capacity.map(([label], i) => `<th class="${i === 0 ? 'g-start' : ''}">${esc(label)}</th>`).join('')}<th class="g-start">Returning</th><th>New</th><th>Total</th><th class="g-start">Goal</th><th>Goal complete</th><th class="g-start">Open</th><th class="g-start">Applied</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><th scope="row">${esc(r.grade)}</th>${cells(r)}</tr>`).join('')}</tbody>
+    <tfoot><tr class="ws-total"><th scope="row">Total</th>${cells(total, true)}</tr></tfoot></table></div>`;
+}
+
+function sessionNotes() {
+  const s = data.inSession, admin = data.me?.role === 'Admin', notes = [];
+  if (s.error) notes.push(`<p class="ws-note-warning">${esc(s.error)} Fellows now can't be shown until it can be read.</p>`);
+  else if (s.fellows) {
+    const when = new Date(s.fellows.readAt);
+    notes.push(`Fellows now comes live from the ${s.year} BRYC Fellowship sheet (Master Fellow List)${isNaN(when) ? '' : ', read ' + fmt(s.fellows.readAt) + ' at ' + clock(when)}. Dismissed Fellows drop off the next time the workspace loads.`);
+    const noCampus = sum(Object.values(s.fellows.counts).map(g => (g[''] ? g[''].returning + g[''].new : 0)));
+    if (noCampus) notes.push(`${num(noCampus)} Fellow${noCampus === 1 ? ' has' : 's have'} no campus on the Master Fellow List, so ${noCampus === 1 ? 'they count' : 'they count'} only under All campuses.`);
+  }
+  notes.push('The new-student goal is seats minus returning Fellows. Mid-year applied counts ' + dashYear(s.programYear) + ' applications that came through the new site.');
+  if (Object.keys(s.targets).length) notes.push(`Seats set${s.updatedBy ? ' by ' + s.updatedBy : ''}${s.updated ? ' on ' + fmt(s.updated) : ''}.`);
+  else notes.push(admin ? 'Set each grade\'s seats to see open seats and the new-student goal.' : 'A RAM administrator can set each grade\'s seats.');
+  return `<div class="ws-goals-note">${notes.map(n => n.startsWith('<p') ? n : `<p>${esc(n)}</p>`).join('')}</div>`;
 }
 
 // Where we are in the process: one bar per stage, on one scale, with the goal marked.
@@ -204,11 +317,13 @@ function funnelNotes() {
 
 // Admins: seats and returning Fellows for each grade and campus.
 function renderGoalsEditor() {
-  const f = data.funnel, box = $('#ws-goals'), kinds = [['capacity', 'Capacity (seats)'], ['returning', 'Returning Fellows']];
+  const session = funnelYear === 'session', f = session ? data.inSession : data.funnel, box = $('#ws-goals');
+  const kinds = session ? [['capacity', 'Capacity (seats)']] : [['capacity', 'Capacity (seats)'], ['returning', 'Returning Fellows']];
+  const liveReturning = (g, c) => Number(f.fellows?.counts?.[g]?.[c]?.returning) || 0;
   const value = (g, c, k) => Number(f.targets[g]?.[c]?.[k]) || '';
   const inputs = g => kinds.map(([k]) => f.campuses.map((c, i) => `<td class="${i === 0 ? 'g-start' : ''}"><input aria-label="${esc(`${g} grade ${c} ${k}`)}" data-grade="${esc(g)}" data-campus="${esc(c)}" data-kind="${k}" inputmode="numeric" maxlength="5" value="${value(g, c, k)}" placeholder="0"></td>`).join('')).join('');
   box.innerHTML = funnelHead(true) + `<form class="ws-goals-form" id="ws-goals-form" novalidate>
-    <p class="ws-goals-help">For each grade, enter the seats at each campus and how many Fellows are returning. The goal for new students is seats minus returning Fellows.</p>
+    <p class="ws-goals-help">${session ? `Enter the seats at each campus for ${esc(dashYear(f.programYear))}. Returning and new Fellows come live from the Fellowship sheet, so the goal for new students updates on its own.` : 'For each grade, enter the seats at each campus and how many Fellows are returning. The goal for new students is seats minus returning Fellows.'}</p>
     <div class="workspace-table-wrap ws-funnel-wrap"><table class="workspace-table ws-funnel-table ws-goals-edit">
       <thead><tr class="ws-group-row"><th></th>${kinds.map(([, label]) => `<th class="g-start" colspan="${f.campuses.length}">${label}</th>`).join('')}<th class="g-start">Goal</th></tr>
       <tr><th>Grade</th>${kinds.map(() => f.campuses.map((c, i) => `<th class="${i === 0 ? 'g-start' : ''}">${esc(c)}</th>`).join('')).join('')}<th class="g-start">New students</th></tr></thead>
@@ -221,7 +336,8 @@ function renderGoalsEditor() {
   const update = () => {
     let all = 0;
     f.grades.forEach(g => {
-      const goal = sum(f.campuses.map(c => Math.max(0, read(form.querySelector(`[data-grade="${g}"][data-campus="${c}"][data-kind="capacity"]`)) - read(form.querySelector(`[data-grade="${g}"][data-campus="${c}"][data-kind="returning"]`)))));
+      const back = c => session ? liveReturning(g, c) : read(form.querySelector(`[data-grade="${g}"][data-campus="${c}"][data-kind="returning"]`));
+      const goal = sum(f.campuses.map(c => Math.max(0, read(form.querySelector(`[data-grade="${g}"][data-campus="${c}"][data-kind="capacity"]`)) - back(c))));
       form.querySelector(`[data-goal="${g}"]`).textContent = num(goal); all += goal;
     });
     kinds.forEach(([k]) => f.campuses.forEach(c => { form.querySelector(`[data-total="${k}|${c}"]`).textContent = num(sum([...form.querySelectorAll(`[data-campus="${c}"][data-kind="${k}"]`)].map(read))); }));
@@ -242,7 +358,8 @@ async function saveGoals(e) {
     ((targets[grade] = targets[grade] || {})[campus] = targets[grade][campus] || {})[kind] = el.value.trim();
   });
   b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
-  try { const out = await api('saveGoals', {targets}); editingGoals = false; load(out); feedback('Goals saved.'); }
+  const year = funnelYear === 'session' ? data.inSession.year : undefined;
+  try { const out = await api('saveGoals', {targets, year}); editingGoals = false; load(out); feedback(year ? 'Seats saved.' : 'Goals saved.'); }
   catch (err) { msg.textContent = err.message; b.disabled = false; }
 }
 
@@ -599,9 +716,10 @@ function renderSchool(s) {
 /* ---------- events ---------- */
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],#ws-funnel-all,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-year],[data-funnel-campus],[data-funnel-grade],#ws-funnel-all,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
   if (!t || !t.closest('#staff') || !data) return;
-  if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
+  if (t.dataset.funnelYear) { funnelYear = t.dataset.funnelYear; funnelGrade = ''; renderGoals(); }
+  else if (t.dataset.funnelCampus) { funnelCampus = t.dataset.funnelCampus; renderGoals(); }
   else if (t.dataset.funnelGrade) { funnelGrade = funnelGrade === t.dataset.funnelGrade ? '' : t.dataset.funnelGrade; renderGoals(); }
   else if (t.id === 'ws-funnel-all') { funnelGrade = ''; renderGoals(); }
   else if (t.id === 'ws-add-school') openAddSchool();

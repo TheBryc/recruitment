@@ -238,6 +238,40 @@ const family = async (action, extra) => (await fetch(EXEC, {method: 'POST', body
   ok((await funnelRow('9th')).startsWith('50 23 27 1 1 0'), 'Airline: Sam counts now: ' + await funnelRow('9th'));
   await page.click('[data-funnel-campus="all"]');
 
+  // 2026-2027, in session: Fellows live from the Fellowship sheet.
+  await page.click('[data-funnel-year="session"]');
+  ok((await page.textContent('#ws-goals .workspace-subtitle')) === 'PY27 · 2026–2027 IN SESSION', 'switches to 2026–2027');
+  ok((await page.textContent('[data-funnel-year="session"]')).includes('5 Fellows'), 'the year button shows Fellows now');
+  ok(await funnelRow('9th') === '0 0 0 1 2 3 – – – 0', 'before seats: returning, new, and total Fellows: ' + await funnelRow('9th'));
+  ok(await page.textContent('#ws-edit-goals') === 'Set seats', 'Admins set seats for the year in session');
+  await page.click('#ws-edit-goals');
+  ok(!(await page.$('#ws-goals-form [data-kind="returning"]')), 'only seats: returning Fellows are live');
+  await page.fill(cell('9th', 'Downtown', 'capacity'), '50'); await page.fill(cell('9th', 'Airline', 'capacity'), '50');
+  await page.fill(cell('12th', 'Downtown', 'capacity'), '120');
+  ok(await page.textContent('#ws-goals-form [data-goal="9th"]') === '99', 'goal preview subtracts live returning Fellows');
+  await page.click('#ws-goals-form [type=submit]');
+  await page.waitForSelector('.ws-seat-plot', {timeout: 8000});
+  ok(await funnelRow('9th') === '50 50 100 1 2 3 99 2% 97 0', '9th grade: seats, Fellows now, goal, open seats: ' + await funnelRow('9th'));
+  ok(await funnelRow('10th') === '0 0 0 1 0 1 – – – 0', 'a grade without seats: ' + await funnelRow('10th'));
+  ok(await funnelRow('Total') === '170 50 220 3 2 5 218 1% 216 0', 'totals (a grade with no seats isn\'t "over"): ' + await funnelRow('Total'));
+  ok((await page.textContent('.ws-funnel-stats')).includes('216') && (await page.textContent('.ws-funnel-stats')).includes('5 Fellows in 220 seats'), 'open seats tile');
+  ok((await page.textContent('.ws-goals-note')).includes('1 Fellow has no campus'), 'Fay has no campus');
+  s = await admin(); const GH2 = s.sheets.GOALS[0];
+  ok(s.sheets.GOALS.some(r => r[GH2.indexOf('Recruitment Year')] === 'PY27' && r[GH2.indexOf('Grade')] === '9th' && r[GH2.indexOf('Downtown Capacity')] === 50), 'seats saved for PY27 on the GOALS tab');
+  await page.click('[data-funnel-campus="Downtown"]');
+  ok(await funnelRow('9th') === '50 1 1 2 49 2% 48 0', 'Downtown 9th grade: ' + await funnelRow('9th'));
+  await page.click('[data-funnel-campus="all"]');
+  await page.hover('.ws-seat-bar'); await page.waitForTimeout(200);
+  await page.screenshot({path: `${SHOTS}/w10-in-session.png`, fullPage: false});
+  // A dismissal shows up on the next load.
+  await admin({op: 'dismiss', first: 'Ava'});
+  await page.click('#ws-refresh');
+  await page.waitForFunction(() => /^Loaded/.test(document.querySelector('#ws-loaded').textContent), null, {timeout: 8000}).catch(() => {});
+  await page.waitForTimeout(500);
+  ok(await funnelRow('9th') === '50 50 100 1 1 2 99 1% 98 0', 'after a dismissal, 9th grade has one fewer Fellow: ' + await funnelRow('9th'));
+  await page.click('[data-funnel-year="recruit"]');
+  ok((await page.textContent('#ws-goals .workspace-subtitle')).includes('RECRUITMENT FUNNEL · 2027–2028'), 'back to 2027–2028');
+
   // A student who finishes onboarding moves to Fellows and counts as onboarded.
   await admin({op: 'set', brycId: jordanId, header: 'Onboarding Status', value: 'Complete'});
   await admin({op: 'set', brycId: jordanId, header: 'Current RAM Status', value: 'RAM Complete'});
