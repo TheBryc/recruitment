@@ -754,7 +754,7 @@ function textsSection(s) {
       ${t.quiet ? '<p class="ws-detail-warning">Texts can only go out between 8 am and 8 pm Central time.</p>' : ''}
       <button class="btn btn-primary" id="ws-text-send" type="submit" ${t.quiet ? 'disabled' : ''}>Send text</button>
       <p class="ws-form-msg" id="ws-text-msg" role="status"></p>`
-      : '<p class="ws-detail-muted">No one in this household can be texted. Texts need the family to check the texting box on the Get more info form or the application.</p>'}
+      : '<p class="ws-detail-muted">No one in this household can be texted. Families agree to texts when they give a phone number on the Get more info form or the application. Referred families need to fill out one of those first.</p>'}
     </form>
     ${thread}`;
 }

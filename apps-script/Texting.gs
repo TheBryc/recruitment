@@ -4,8 +4,9 @@
    and each parent/guardian, one text each, never a group thread. Replies come
    back from Twilio to this web app and show on the student's record.
 
-   Only numbers whose family checked the texting box on the Get more info form
-   or the application can be texted, and never after that number replies STOP.
+   Only numbers given on the Get more info form or the application can be
+   texted (both say that giving a number means agreeing to texts), never
+   numbers from a referral, and never after that number replies STOP.
 
    Setup (see apps-script/README.md#texting): add the Script Properties
    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_MESSAGING_SERVICE_SID, then

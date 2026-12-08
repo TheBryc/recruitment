@@ -755,8 +755,8 @@ function upsertMasterRecord(ss, brycId, response, identity, formConfig, sourceLi
 
   setMasterValue(master, row, headerMap, 'Data Authority Rank', Math.max(currentRank, formConfig.rank));
 
-  // Texting consent (inquiry or application). Leaving the box unchecked on a
-  // later form never takes back consent given earlier; a STOP reply does (Texting.gs).
+  // Texting consent: the Get more info form and the application say that giving
+  // a phone number means agreeing to texts. Only a STOP reply takes it back (Texting.gs).
   if (formConfig.type !== 'referral' && normalizeText(pick(response, ['Text Consent'])) === 'yes') {
     setMasterValue(master, row, headerMap, 'Text Consent', 'Yes');
     setMasterValue(master, row, headerMap, 'Text Consent Date', timestamp);

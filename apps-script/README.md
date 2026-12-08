@@ -220,7 +220,7 @@ When an interest form is processed (within 15 minutes), the family gets a "Thank
 
 The team can text a student's household from their record in the RAM Workspace. Each person gets their own text (never a group thread), and replies show on the record.
 
-**Who can be texted.** Only numbers whose family checked the texting box on the **Get more info** form or the **application**. That sets **Text Consent** = Yes and **Text Consent Date** on MASTER (added automatically). A referral can't opt a family in. Leaving the box unchecked on a later form doesn't take back consent given earlier. A number that replies **STOP** (or UNSUBSCRIBE, CANCEL, END, QUIT) can't be texted until it replies **START**. The record shows each person and why they can't be texted.
+**Who can be texted.** Numbers given on the **Get more info** form or the **application**. Both forms say, next to the phone numbers, that giving a number means agreeing to texts (with STOP and HELP), so submitting one sets **Text Consent** = Yes and **Text Consent Date** on MASTER (added automatically). Records from before this notice went live have no consent; reach those families by email or phone first. A referral can't opt a family in, because the family didn't give the number themselves: ask them to fill out Get more info. A number that replies **STOP** (or UNSUBSCRIBE, CANCEL, END, QUIT) can't be texted until it replies **START**. The record shows each person and why they can't be texted.
 
 **Limits.** Texts go out only from 8 am to 8 pm Central, up to 480 characters (about three texts' worth), and at most 400 a day from RAM HQ. Any active team member can text.
 

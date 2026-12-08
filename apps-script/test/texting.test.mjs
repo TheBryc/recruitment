@@ -45,7 +45,7 @@ function reply(from, body, sid = 'SM' + 'c'.repeat(32), extra = {}) {
     postData: {contents: 'From=...', type: 'application/x-www-form-urlencoded'}});
 }
 
-test('the texting box on the application gives consent; unchecked gives none', () => {
+test('the texting notice on the application gives consent; without it there is none', () => {
   applicant({'Text Consent': 'Yes'});
   assert.equal(master('Text Consent'), 'Yes');
   assert.ok(master('Text Consent Date'), 'records when');
@@ -53,7 +53,7 @@ test('the texting box on the application gives consent; unchecked gives none', (
 
   ({sheets, ctx, props, twilio} = createEnv());
   applicant();
-  assert.equal(master('Text Consent'), '', 'no box, no consent');
+  assert.equal(master('Text Consent'), '', 'no notice, no consent');
 });
 
 test('the Get more info form can give consent, a referral never can', () => {
