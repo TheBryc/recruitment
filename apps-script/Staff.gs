@@ -78,7 +78,8 @@ function handleStaff(payload) {
     const staff = requireStaff(ss, user);
     const actions = { load: staffLoad, student: staffStudent, updateStudent: staffUpdateStudent, school: staffSchool,
       addContact: staffAddContact, logTouchpoint: staffLogTouchpoint, completeFollowUp: staffCompleteFollowUp,
-      addSchool: staffAddSchool, saveGoals: staffSaveGoals, updateStudents: staffUpdateStudents, setFollowUp: staffSetFollowUp };
+      addSchool: staffAddSchool, saveGoals: staffSaveGoals, updateStudents: staffUpdateStudents, setFollowUp: staffSetFollowUp,
+      sendText: staffSendText };
     const action = actions[payload.staffAction];
     if (!action) throw new PortalError('Unknown request.');
 
@@ -183,7 +184,8 @@ function studentDetail(ss, id) {
     inquiry: latest(byId(CONFIG.forms.inquiry.sheet)),
     referral: latest(byId(CONFIG.forms.referral.sheet)),
     emails: emails,
-    history: history
+    history: history,
+    texting: textingView(ss, values)   // Texting.gs
   });
 }
 

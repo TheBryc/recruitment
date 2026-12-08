@@ -735,6 +735,8 @@ label.locked input[type="radio"]{cursor:not-allowed}
 .ws-history li,.ws-contacts li{border:1px solid #eee;border-radius:8px;padding:10px 12px;font-size:.88rem}
 .ws-history small,.ws-contacts small{display:block;color:#7b7b80;font-size:.76rem;margin-top:2px}
 .ws-history p,.ws-contacts p{margin:6px 0 0;white-space:pre-wrap}
+.ws-text-to{border:0;margin:0;padding:0;display:grid;gap:8px}.ws-text-to legend{font-weight:700;margin-bottom:6px;padding:0}
+.ws-texts .ws-text-out{background:#fafafa}.ws-texts .ws-text-in{border-color:#f3c3d8;background:#fff7fb}
 .ws-contacts li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px}
 .ws-contacts li.left{opacity:.65}
 .ws-contacts .ws-badge{margin-left:6px}

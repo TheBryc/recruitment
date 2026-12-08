@@ -1,6 +1,6 @@
 # RAM HQ script
 
-`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the team side of the site (see [RAM Workspace](#ram-workspace-team)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)).
+`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the team side of the site (see [RAM Workspace](#ram-workspace-team)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)). `Texting.gs` lets the team text families through Twilio (see [Texting](#texting-twilio)).
 
 ## What it does
 
@@ -18,7 +18,7 @@ The public forms can only add submissions. The portal returns data only to a sig
 ## Install or update (about 15 minutes)
 
 1. **Upload folder.** In BRYC's Google Drive, create a folder such as `PY28 Application Uploads`. Share it only with admissions staff. Open it and copy the ID from the address bar (the part after `/folders/`).
-2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has four files: `Code.gs`, `Portal.gs`, `Staff.gs`, and `Firebase.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal`, `Staff`, or `Firebase` (Apps Script adds the `.gs`).
+2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has five files: `Code.gs`, `Portal.gs`, `Staff.gs`, `Firebase.gs`, and `Texting.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal`, `Staff`, `Firebase`, or `Texting` (Apps Script adds the `.gs`).
 3. **Set the folder.** In Apps Script, open **Project Settings** (gear icon). Under **Script Properties**, add `UPLOAD_FOLDER_ID` with the folder ID from step 1.
 4. **Deploy.** Click **Deploy → New deployment**, choose **Web app**, and set:
    - Execute as: **Me (forrest@thebryc.org)**
@@ -216,9 +216,35 @@ When an interest form is processed (within 15 minutes), the family gets a "Thank
 
 **Information sheet:** in Apps Script, open **Project Settings → Script Properties** and add `INFO_SHEET_URL` with a link to the sheet. A Google Drive file shared as "Anyone with the link can view" works, and so does a page on thebryc.org. The email's button then opens the sheet. To change the sheet later, update the property; no code change or new deployment is needed. Without the property, the email points families to the application instead.
 
+## Texting (Twilio)
+
+The team can text a student's household from their record in the RAM Workspace. Each person gets their own text (never a group thread), and replies show on the record.
+
+**Who can be texted.** Only numbers whose family checked the texting box on the **Get more info** form or the **application**. That sets **Text Consent** = Yes and **Text Consent Date** on MASTER (added automatically). A referral can't opt a family in. Leaving the box unchecked on a later form doesn't take back consent given earlier. A number that replies **STOP** (or UNSUBSCRIBE, CANCEL, END, QUIT) can't be texted until it replies **START**. The record shows each person and why they can't be texted.
+
+**Limits.** Texts go out only from 8 am to 8 pm Central, up to 480 characters (about three texts' worth), and at most 400 a day from RAM HQ. Any active team member can text.
+
+**What's logged.** **SMS_LOG** has every text sent and received: time, student, household, who, phone, message, status, and the staff member who sent it. **SMS_OPTOUTS** has one row per number that replied STOP or START. Both tabs are created the first time they're needed.
+
+### Texting setup (one time, about 10 minutes, after Twilio approves your registration)
+
+1. **Twilio Messaging Service.** In the Twilio console, go to **Messaging → Services**. Use the service your 10DLC campaign created (or create one) and make sure your 225 number is in its **Sender Pool**. Copy its **Service SID** (starts with `MG`).
+2. **Twilio account details.** On the Twilio console home page, copy the **Account SID** (starts with `AC`) and the **Auth Token**. Treat the Auth Token like a password: paste it only into Script Properties, never into a chat, email, or this repository.
+3. **Script Properties.** In Apps Script, open **Project Settings** (gear icon). Under **Script Properties**, add:
+   - `TWILIO_ACCOUNT_SID`
+   - `TWILIO_AUTH_TOKEN`
+   - `TWILIO_MESSAGING_SERVICE_SID`
+4. **Add `Texting.gs`** (**+ → Script**, name it `Texting`) and paste in the file. Paste the new `Code.gs`, `Portal.gs`, and `Staff.gs` too.
+5. **Make the reply address.** Choose `setupTexting` from the function menu, click **Run**, and open **Execution log**. It prints an address ending in `?twilio=...`. It's private: anyone with it could try to post replies, so keep it out of chats and the repository.
+6. **Send replies to RAM HQ.** In Twilio, open the Messaging Service → **Integration** → **Send a webhook**, paste that address as the **Request URL** (method **POST**), and save.
+7. **Deploy a new version** (**Deploy → Manage deployments → pencil → Version: New version → Deploy**).
+8. **Test.** Open your own test record in the RAM Workspace, text yourself, and reply. Your reply should appear on the record within a few seconds of refreshing it.
+
+**How replies are checked.** Twilio sends each reply to the private address. RAM HQ then reads that message back from Twilio with BRYC's own Account SID and Auth Token before saving it, so a forged request can't add a message. Twilio's own STOP handling (Messaging Service → **Opt-Out Management**) stays on; RAM HQ follows the same keywords.
+
 ## Tests
 
-`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, `test/staff.test.mjs`, and `test/firebase.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers (Firestore is faked too):
+`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, `test/staff.test.mjs`, `test/firebase.test.mjs`, and `test/texting.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers (Firestore and Twilio are faked too):
 
 ```
 cd apps-script/test && node --test

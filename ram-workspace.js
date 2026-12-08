@@ -663,7 +663,7 @@ async function openStudent(id) {
   try {
     const out = await fresh;
     // Re-draw only if RAM HQ differs and nobody has started editing.
-    if (current?.id === id && JSON.stringify(out.student) !== shown && !$('#ws-student-form')?.dataset.touched) renderStudent(out.student);
+    if (current?.id === id && JSON.stringify(out.student) !== shown && !$('#ws-student-form')?.dataset.touched && !$('#ws-text-form')?.dataset.touched) renderStudent(out.student);
   } catch (e) {
     if (current?.id !== id) return;
     if (shown) feedback(e.message, true);
@@ -716,6 +716,8 @@ function renderStudent(s) {
       : `<div class="ws-answer ws-answer-short"><strong>${esc(k)}</strong><span>${/Academic Record|ACT Report/.test(k) ? fileLink(v) : esc(v)}</span></div>`).join('')}</div>`
       : '<p class="ws-detail-muted">No application yet.</p>'}
 
+    ${textsSection(s)}
+
     <h3>Emails sent</h3>
     ${s.emails.length ? `<ul class="ws-history">${s.emails.map(e => `<li><strong>${esc(e.subject)}</strong><small>${esc(fmt(e.sentAt))} · ${esc(e.result)}</small></li>`).join('')}</ul>` : '<p class="ws-detail-muted">None yet.</p>'}
 
@@ -725,6 +727,57 @@ function renderStudent(s) {
   const form = $('#ws-student-form');
   form.addEventListener('input', () => { form.dataset.touched = '1'; });
   form.addEventListener('submit', e => { e.preventDefault(); saveStudent(s); });
+  wireTexts(s);
+}
+
+/* ---------- texts (Twilio, through RAM HQ) ---------- */
+
+const when = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? `${fmt(iso)}, ${clock(d)}` : ''; };
+
+function textsSection(s) {
+  const t = s.texting;
+  if (!t) return '';
+  const thread = t.messages.length ? `<ul class="ws-history ws-texts">${t.messages.map(m => `<li class="${m.direction === 'Received' ? 'ws-text-in' : 'ws-text-out'}">
+      <strong>${m.direction === 'Received' ? '← ' + esc(m.who || m.phone) : '→ ' + esc(m.who || m.phone)}</strong><p>${esc(m.message)}</p>
+      <small>${esc([when(m.time), m.direction === 'Sent' && m.staff, m.status, m.error].filter(Boolean).join(' · '))}</small></li>`).join('')}</ul>`
+    : '<p class="ws-detail-muted">No texts yet.</p>';
+  if (!t.ready) return `<h3>Texts</h3><p class="ws-detail-muted">Texting isn't connected yet. A RAM administrator needs to add the Twilio settings to RAM HQ.</p>${thread}`;
+  if (!t.recipients.length) return `<h3>Texts</h3><p class="ws-detail-muted">No phone numbers on file for this household.</p>${thread}`;
+  const anyone = t.recipients.some(r => r.canText);
+  return `<h3>Texts</h3>
+    <form class="ws-form" id="ws-text-form">
+      <fieldset class="ws-text-to"><legend>Send to (one text each)</legend>
+      ${t.recipients.map(r => `<label class="ws-check"><input type="checkbox" value="${esc(r.phone)}" ${r.canText ? 'checked' : 'disabled'}> ${esc(r.who)} · ${esc(r.display)}${r.canText ? '' : ' ' + badge(r.reason, 'gray')}</label>`).join('')}
+      </fieldset>
+      ${anyone ? `<label class="ws-detail-field">Message<textarea id="ws-text-body" maxlength="${t.maxLength}" rows="3" placeholder="Hi! This is BRYC Admissions…"></textarea></label>
+      <p class="ws-detail-muted" id="ws-text-count">0 / ${t.maxLength}</p>
+      ${t.quiet ? '<p class="ws-detail-warning">Texts can only go out between 8 am and 8 pm Central time.</p>' : ''}
+      <button class="btn btn-primary" id="ws-text-send" type="submit" ${t.quiet ? 'disabled' : ''}>Send text</button>
+      <p class="ws-form-msg" id="ws-text-msg" role="status"></p>`
+      : '<p class="ws-detail-muted">No one in this household can be texted. Texts need the family to check the texting box on the Get more info form or the application.</p>'}
+    </form>
+    ${thread}`;
+}
+
+function wireTexts(s) {
+  const form = $('#ws-text-form'), body = $('#ws-text-body');
+  if (!form || !body) return;
+  body.addEventListener('input', () => { form.dataset.touched = '1'; $('#ws-text-count').textContent = `${body.value.length} / ${s.texting.maxLength}`; });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('#ws-text-msg'), b = $('#ws-text-send');
+    const to = [...form.querySelectorAll('.ws-text-to input:checked')].map(i => i.value);
+    const message = body.value.trim();
+    if (!to.length) { msg.textContent = 'Choose at least one person to text.'; return; }
+    if (!message) { msg.textContent = 'Please write a message.'; return; }
+    if (!confirm(`Send this text to ${to.length === 1 ? '1 person' : to.length + ' people'}?\n\n${message}`)) return;
+    b.disabled = true; msg.textContent = 'Sending…';
+    try {
+      const out = await api('sendText', {brycId: s.id, to, message});
+      renderStudent(out.student);
+      $('#ws-text-msg').textContent = out.failed.length ? `Sent ${out.sent}. Not sent: ${out.failed.join('; ')}` : `Sent ${out.sent === 1 ? '1 text' : out.sent + ' texts'}.`;
+    } catch (err) { msg.textContent = err.message; b.disabled = false; }
+  });
 }
 
 async function saveStudent(s) {

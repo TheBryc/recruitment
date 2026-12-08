@@ -54,7 +54,8 @@ const CONFIG = {
     'Income Verification Status', 'Current RAM Status', 'Next Action',
     'Last Activity', 'Match Status', 'RAM Notes', 'Data Authority Rank',
     'Household ID', 'Decision Released', 'Family Notified', 'Income Request Sent',
-    'Guardian 2 Name', 'Guardian 2 Relationship', 'Guardian 2 Phone', 'Guardian 2 Email', 'Guardian 2 Address'
+    'Guardian 2 Name', 'Guardian 2 Relationship', 'Guardian 2 Phone', 'Guardian 2 Email', 'Guardian 2 Address',
+    'Text Consent', 'Text Consent Date'
   ],
 
   // Next Action values the script sets. Anything else in that column
@@ -92,6 +93,10 @@ const CONFIG = {
 function doPost(e) {
 
   try {
+
+    // Text replies forwarded by Twilio (see Texting.gs). They arrive as form
+    // fields, not JSON, with the webhook key in the address.
+    if (e && e.parameter && e.parameter.twilio) return handleTwilioInbound(e.parameter);
 
     const payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
 
@@ -146,6 +151,9 @@ function doPost(e) {
       fields['Thank-You Sent'] = new Date();
     }
 
+    // Only the family can consent to texts, so a referral never carries it.
+    if (payload.form === 'referral') delete fields['Text Consent'];
+    if (fields['Text Consent']) ensureHeader(sheet, 'Text Consent');
     appendByHeader(sheet, fields);
 
     return jsonResponse({ ok: true });
@@ -746,6 +754,13 @@ function upsertMasterRecord(ss, brycId, response, identity, formConfig, sourceLi
   });
 
   setMasterValue(master, row, headerMap, 'Data Authority Rank', Math.max(currentRank, formConfig.rank));
+
+  // Texting consent (inquiry or application). Leaving the box unchecked on a
+  // later form never takes back consent given earlier; a STOP reply does (Texting.gs).
+  if (formConfig.type !== 'referral' && normalizeText(pick(response, ['Text Consent'])) === 'yes') {
+    setMasterValue(master, row, headerMap, 'Text Consent', 'Yes');
+    setMasterValue(master, row, headerMap, 'Text Consent Date', timestamp);
+  }
 
   if (formConfig.type === 'referral') {
     setMasterIfBlank(master, row, headerMap, 'Referral Date', timestamp);

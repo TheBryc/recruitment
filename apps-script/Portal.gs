@@ -461,7 +461,9 @@ function portalSubmitApplication(ss, user, payload) {
       .forEach(file => { fields[file.column] = saveUpload(file, fields); });
     Object.entries(savedUploads(found.values)).forEach(([column, file]) => { if (isBlank(fields[column])) fields[column] = file.url; });
 
-    appendByHeader(ss.getSheetByName(CONFIG.forms.application.sheet), fields);
+    const applications = ss.getSheetByName(CONFIG.forms.application.sheet);
+    if (fields['Text Consent']) ensureHeader(applications, 'Text Consent');
+    appendByHeader(applications, fields);
     writeRow(drafts, found.row, {
       'Student First Name': fields['Student First Name'], 'Student Last Name': fields['Student Last Name'],
       'Program Year': fields['Program Year'], 'Submitted At': now, Updated: now

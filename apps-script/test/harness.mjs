@@ -84,6 +84,23 @@ export function createEnv() {
   // A stand-in for Firestore: document path -> fields, plus every commit made.
   const firestore = {docs: new Map(), commits: [], down: false};
   const docPath = name => name.split('/documents/')[1];
+  // A stand-in for Twilio: texts sent, and incoming messages it can confirm by SID.
+  const twilio = {sent: [], inbound: new Map(), fail: null, calls: []};
+  const twilioFetch = (url, opts) => {
+    const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+    twilio.calls.push({url, opts});
+    if (opts.headers.Authorization !== 'Basic ' + Buffer.from('AC' + 'a'.repeat(32) + ':secret-token').toString('base64')) return reply(401, {code: 20003, message: 'Authenticate'});
+    const get = url.match(/\/Messages\/((?:SM|MM)[0-9a-f]+)\.json$/i);
+    if (get) { const m = twilio.inbound.get(get[1]); return m ? reply(200, Object.assign({sid: get[1], direction: 'inbound'}, m)) : reply(404, {code: 20404, message: 'Not found'}); }
+    if (url.endsWith('/Messages.json') && opts.method === 'post') {
+      const p = opts.payload;
+      if (twilio.fail && twilio.fail.to === p.To) return reply(400, twilio.fail.body);
+      const sid = 'SM' + String(twilio.sent.length + 1).padStart(32, '0');
+      twilio.sent.push(Object.assign({sid}, p));
+      return reply(201, {sid, status: 'queued', to: p.To, body: p.Body});
+    }
+    return reply(404, {code: 20404, message: 'Not found'});
+  };
   const firestoreFetch = (url, opts) => {
     const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
     if (firestore.down) return reply(403, {error: {message: 'Cloud Firestore API has not been used in project bryc-recruitment'}});
@@ -108,20 +125,24 @@ export function createEnv() {
     CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v),
       getAll: keys => Object.fromEntries(keys.filter(k => cache.has(k)).map(k => [k, cache.get(k)])),
       putAll: values => Object.entries(values).forEach(([k, v]) => cache.set(k, v)) }) },
-    ScriptApp: { getOAuthToken: () => 'owner-token' },
-    ContentService: { MimeType: {JSON: 'json'}, createTextOutput: t => ({ setMimeType: () => ({ body: JSON.parse(t) }) }) },
+    ScriptApp: { getOAuthToken: () => 'owner-token', getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/web-app/exec' }) },
+    ContentService: { MimeType: {JSON: 'json', XML: 'xml'}, createTextOutput: t => ({ setMimeType: type => ({ body: type === 'json' ? JSON.parse(t) : t, type }) }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : ({INCOME_FOLDER_ID: 'income-folder', UPLOAD_FOLDER_ID: 'folder123'})[k]) ?? null, setProperty: (k, v) => { props[k] = v; } }) },
     Utilities: {
       base64Decode: d => Buffer.from(d, 'base64'), newBlob: (bytes, type, name) => ({bytes, type, name}),
       DigestAlgorithm: {SHA_256: 'sha256'}, computeDigest: (alg, s) => [...createHash(alg).update(s).digest()],
       base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'), getUuid: () => randomUUID(),
-      formatDate: (date, tz, fmt) => { if (fmt !== 'yyyy-MM-dd') throw new Error('harness formatDate only knows yyyy-MM-dd');
+      base64Encode: s => Buffer.from(s).toString('base64'),
+      formatDate: (date, tz, fmt) => {
+        if (fmt === 'H') return String(Number(new Intl.DateTimeFormat('en-US', {timeZone: tz, hour: 'numeric', hourCycle: 'h23'}).format(date)));
+        if (fmt !== 'yyyy-MM-dd') throw new Error('harness formatDate only knows yyyy-MM-dd and H');
         return new Intl.DateTimeFormat('en-CA', {timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit'}).format(date); }
     },
     DriveApp: { getFolderById: folder => ({ createFile: blob => { savedFiles.push(Object.assign({folder}, blob)); return { getUrl: () => 'https://drive/' + blob.name, getSize: () => blob.bytes.length }; } }),
       getFileById: id => ({ setTrashed: v => { if (v) trashed.push(id); } }) },
     UrlFetchApp: { fetch: (url, opts) => {
       if (url.startsWith('https://firestore.googleapis.com/')) return firestoreFetch(url, opts);
+      if (url.startsWith('https://api.twilio.com/')) return twilioFetch(url, opts);
       let user = null;
       try { user = JSON.parse(Buffer.from(JSON.parse(opts.payload).idToken, 'base64').toString()); } catch (e) { user = null; }
       const ok = user && user.uid;
@@ -131,10 +152,10 @@ export function createEnv() {
     MailApp: { getRemainingDailyQuota: () => 100, sendEmail: m => mails.push(m) }
   };
   vm.createContext(ctx);
-  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
+  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs', '../Texting.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
   // Tests run on March 1, 2027 unless they set another day with PORTAL.clock.
   vm.runInContext("PORTAL.clock = '2027-03-01T12:00:00-06:00'", ctx);
-  return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache, books,
+  return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache, books, twilio,
     // A Firestore document's copied JSON (or fields, for staffAccess).
     doc: path => { const f = firestore.docs.get(path); return !f ? null : f.json ? JSON.parse(f.json.stringValue) : f; }};
 }
