@@ -20,7 +20,11 @@ const ana = (staffAction, extra = {}) => call(Object.assign({staffAction, idToke
 const connect = () => Object.assign(props, {TWILIO_ACCOUNT_SID: SID, TWILIO_AUTH_TOKEN: 'secret-token', TWILIO_MESSAGING_SERVICE_SID: 'MG' + 'b'.repeat(32), TWILIO_WEBHOOK_KEY: KEY});
 const col = header => sheets.MASTER.rows[0].indexOf(header) + 1;
 const master = header => sheets.MASTER.cell(2, col(header));
-const log = () => { const s = sheets.SMS_LOG; return s ? s.rows.slice(1).map(r => Object.fromEntries(s.rows[0].map((h, i) => [h, r[i]]))) : []; };
+const WELCOME = 'Automatic: opt-in confirmation';
+// SMS_LOG rows; the automatic welcome texts only when asked for.
+const log = (welcome = false) => { const s = sheets.SMS_LOG; return s ? s.rows.slice(1).map(r => Object.fromEntries(s.rows[0].map((h, i) => [h, r[i]])))
+  .filter(r => welcome || r.Staff !== WELCOME) : []; };
+const sentByStaff = () => twilio.sent.filter(m => !m.Body.startsWith('BRYC: Thanks for signing up'));
 const setClock = iso => vm.runInContext(`PORTAL.clock = ${JSON.stringify(iso)}`, ctx);
 
 // One family application through the portal, processed into MASTER as PY28-0001.
@@ -45,7 +49,7 @@ function reply(from, body, sid = 'SM' + 'c'.repeat(32), extra = {}) {
     postData: {contents: 'From=...', type: 'application/x-www-form-urlencoded'}});
 }
 
-test('the texting notice on the application gives consent; without it there is none', () => {
+test('the texting box on the application gives consent; unchecked gives none', () => {
   applicant({'Text Consent': 'Yes'});
   assert.equal(master('Text Consent'), 'Yes');
   assert.ok(master('Text Consent Date'), 'records when');
@@ -53,7 +57,7 @@ test('the texting notice on the application gives consent; without it there is n
 
   ({sheets, ctx, props, twilio} = createEnv());
   applicant();
-  assert.equal(master('Text Consent'), '', 'no notice, no consent');
+  assert.equal(master('Text Consent'), '', 'no box, no consent');
 });
 
 test('the Get more info form can give consent, a referral never can', () => {
@@ -95,11 +99,11 @@ test('staff text the people they pick, one text each, and it is logged', () => {
   const out = ana('sendText', {brycId: id, to: ['2255550123', '2255550199'], message: 'Hi! Your BRYC interview is Tuesday at 4.'});
   assert.equal(out.ok, true, out.error);
   assert.equal(out.sent, 2);
-  assert.deepEqual(twilio.sent.map(m => m.To).sort(), ['+12255550123', '+12255550199']);
-  assert.ok(twilio.sent.every(m => m.MessagingServiceSid === 'MG' + 'b'.repeat(32) && m.Body.startsWith('Hi!')));
+  assert.deepEqual(sentByStaff().map(m => m.To).sort(), ['+12255550123', '+12255550199']);
+  assert.ok(sentByStaff().every(m => m.MessagingServiceSid === 'MG' + 'b'.repeat(32) && m.Body.startsWith('Hi!')));
   assert.deepEqual(log().map(r => [r.Direction, r.Phone, r.Staff, r.Status]),
     [['Sent', '2255550199', 'ana@thebryc.org', 'queued'], ['Sent', '2255550123', 'ana@thebryc.org', 'queued']]);
-  assert.equal(out.student.texting.messages.length, 2, 'the record shows the conversation');
+  assert.equal(out.student.texting.messages.length, 4, 'the record shows the conversation, welcome texts included');
 });
 
 test('sending is refused when it should be', () => {
@@ -131,7 +135,7 @@ test('a reply is logged on the right student, once', () => {
   assert.equal(res.type, 'xml'); assert.equal(res.body, '<Response></Response>');
   reply('2255550123', 'Thanks, we will be there!');   // Twilio retry
   assert.deepEqual(log().map(r => [r.Direction, r['BRYC ID'], r.Who, r.Message]), [['Received', id, 'Casey Sample', 'Thanks, we will be there!']]);
-  assert.equal(ana('student', {brycId: id}).student.texting.messages[0].direction, 'Received');
+  assert.equal(ana('student', {brycId: id}).student.texting.messages.at(-1).direction, 'Received', 'after the welcome texts');
 });
 
 test('forged or unverifiable replies are ignored', () => {
@@ -179,4 +183,64 @@ test('setupTexting prints the private webhook address', () => {
   assert.match(url, /^https:\/\/script\.google\.com\/macros\/s\/web-app\/exec\?twilio=[0-9a-f]{32}$/);
   assert.equal(url.split('=')[1], props.TWILIO_WEBHOOK_KEY);
   assert.ok(sheets.SMS_LOG && sheets.SMS_OPTOUTS);
+});
+
+// The household form and follow-up forms in the family portal.
+const casey = (action, extra = {}) => call(Object.assign({action, idToken: token('uid-casey', 'casey@example.com')}, extra));
+const household = (consent) => casey('saveHousehold', {fields: Object.assign({'Guardian First Name': 'Casey', 'Guardian Last Name': 'Sample', 'Guardian Relationship': 'Aunt',
+  'Guardian Phone': '(225) 555-0123', 'Guardian Email': 'casey@example.com', 'Street Address': '123 Main St', 'City': 'Baton Rouge', 'State': 'LA', 'ZIP Code': '70802'},
+  consent ? {'Text Consent': 'Yes'} : {})});
+const hhCell = h => sheets.HOUSEHOLDS.cell(2, sheets.HOUSEHOLDS.rows[0].indexOf(h) + 1);
+
+test('the household form: checking agrees for every student; unchecking takes it back', () => {
+  const id = applicant();                       // applied without the box
+  assert.equal(ana('student', {brycId: id}).student.texting.recipients.some(r => r.canText), false);
+  assert.equal(household(true).ok, true);
+  assert.equal(hhCell('Text Consent'), 'Yes'); assert.ok(hhCell('Text Consent Date'));
+  assert.equal(master('Text Consent'), 'Yes', 'MASTER follows the household');
+  assert.ok(ana('student', {brycId: id}).student.texting.recipients.every(r => r.canText));
+  assert.equal(household(false).ok, true);       // saved again with the box unchecked
+  assert.equal(hhCell('Text Consent'), 'No');
+  assert.equal(master('Text Consent'), 'No');
+  assert.ok(ana('student', {brycId: id}).student.texting.recipients.every(r => !r.canText));
+});
+
+test('a follow-up form with the box checked agrees for the household', () => {
+  const id = applicant();
+  ana('updateStudent', {brycId: id, changes: {}});
+  const staffAdmin = (staffAction, extra = {}) => call(Object.assign({staffAction, idToken: token('uid-f', 'forrest@thebryc.org')}, extra));
+  sheets.STAFF.appendRow(['forrest@thebryc.org', 'Forrest', 'Admin', true, '']);
+  assert.equal(staffAdmin('updateStudent', {brycId: id, changes: {Decision: 'Admitted', 'Decision Released': true}}).ok, true);
+  const student = casey('load').state.students[0];
+  const task = (student.tasks || []).find(t => t.open !== false && !t.done);
+  assert.ok(task, 'an open follow-up form');
+  const fields = task.key === 'onboarding' ? {'Accepts Admission': 'No', 'Decline Reason': 'Other plans', 'Text Consent': 'Yes'} : {'Text Consent': 'Yes'};
+  casey('submitTask', {studentKey: student.studentKey, task: task.key, fields});
+  assert.equal(master('Text Consent'), 'Yes', 'task: ' + task.key);
+});
+
+test('each number that agrees gets one welcome text, outside quiet hours', () => {
+  connect();
+  setClock('2027-03-01T21:00:00-06:00');
+  applicant({'Text Consent': 'Yes'});
+  assert.equal(log(true).length, 0, 'nothing at 9 pm');
+  setClock('2027-03-02T09:00:00-06:00');
+  ctx.processPending();
+  assert.deepEqual(log(true).map(r => [r.Phone, r.Staff]).sort(), [['2255550123', WELCOME], ['2255550199', WELCOME]]);
+  assert.ok(twilio.sent.every(m => m.Body === 'BRYC: Thanks for signing up for updates from Baton Rouge Youth Coalition. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out.'));
+  ctx.processPending();
+  assert.equal(log(true).length, 2, 'only once per number');
+});
+
+test('no welcome text without consent or after STOP', () => {
+  connect();
+  applicant();
+  assert.equal(log(true).length, 0);
+  ({sheets, ctx, props, twilio} = createEnv());
+  sheets.STAFF = new Sheet('STAFF', 90, ['Email', 'Name', 'Role', 'Active', 'Added']);
+  connect();
+  sheets.SMS_OPTOUTS = new Sheet('SMS_OPTOUTS', 95, ['Phone', 'Status', 'Changed', 'Keyword']);
+  sheets.SMS_OPTOUTS.appendRow(['2255550123', 'Opted out', '', 'STOP']);
+  applicant({'Text Consent': 'Yes'});
+  assert.deepEqual(log(true).map(r => r.Phone), ['2255550199'], 'only the student, not the number that replied STOP');
 });

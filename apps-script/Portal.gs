@@ -217,6 +217,8 @@ function portalLoad(ss, user) {
 function portalSaveHousehold(ss, user, payload) {
 
   const fields = cleanPortalFields(payload.fields, PORTAL.householdFields.concat(PORTAL.secondGuardianFields));
+  // The texting box: checked means yes, unchecked (it opens checked once agreed) means no.
+  const textConsent = normalizeText((payload.fields || {})['Text Consent']) === 'yes';
   const missing = PORTAL.householdRequired.filter(h => isBlank(fields[h]));
   if (missing.length) throw new PortalError('Please complete: ' + missing.join(', '));
   clearSecondGuardian(fields);
@@ -226,13 +228,21 @@ function portalSaveHousehold(ss, user, payload) {
     const found = findRow(sheet, 'Account UID', user.uid);
     const now = new Date();
 
+    ensureColumns(sheet, ['Text Consent', 'Text Consent Date']);
+    const wasYes = found && normalizeText(found.values['Text Consent']) === 'yes';
+    const consent = { 'Text Consent': textConsent ? 'Yes' : 'No' };
+    if (textConsent && !wasYes) consent['Text Consent Date'] = now;
+    const householdId = found ? cleanValue(found.values['Household ID']) : nextHouseholdId(sheet);
+
     if (found) {
-      writeRow(sheet, found.row, Object.assign({}, fields, { 'Account Email': user.email, Updated: now }));
+      writeRow(sheet, found.row, Object.assign({}, fields, consent, { 'Account Email': user.email, Updated: now }));
     } else {
-      appendByHeader(sheet, Object.assign({}, fields, {
-        'Household ID': nextHouseholdId(sheet), 'Account UID': user.uid, 'Account Email': user.email, Created: now, Updated: now
+      appendByHeader(sheet, Object.assign({}, fields, consent, {
+        'Household ID': householdId, 'Account UID': user.uid, 'Account Email': user.email, Created: now, Updated: now
       }));
     }
+    // Students already in MASTER follow the household's answer (Texting.gs).
+    if (textConsent !== wasYes) markTextConsent(ss, householdId, [], textConsent);
   });
 
   return { state: portalState(ss, user) };
@@ -515,6 +525,7 @@ function portalSubmitTask(ss, user, payload) {
   if (item.open === false) throw new PortalError('This form is not open yet.');
 
   let fields = cleanPayloadFields(payload.fields);
+  const textConsent = normalizeText(fields['Text Consent']) === 'yes';
   if (taskKey === 'onboarding') {
     fields = cleanPortalFields(fields, PORTAL.onboardingColumns);
     // A school on the SCHOOLS tab always gets its district and parish from there.
@@ -571,6 +582,8 @@ function portalSubmitTask(ss, user, payload) {
 
     appendByHeader(portalSheet(ss, task.sheet), fields);
     updateMasterAfterTask(ss, student.brycId, taskKey, fields, now);
+    // The texting box on a follow-up form covers the household's numbers (Texting.gs).
+    if (textConsent) markTextConsent(ss, household['Household ID'], [student.brycId], true);
   });
 
   sendTaskConfirmation(ss, user, household, student, taskKey, fields);

@@ -4,9 +4,11 @@
    and each parent/guardian, one text each, never a group thread. Replies come
    back from Twilio to this web app and show on the student's record.
 
-   Only numbers given on the Get more info form or the application can be
-   texted (both say that giving a number means agreeing to texts), never
-   numbers from a referral, and never after that number replies STOP.
+   Only numbers whose family checked the optional texting box can be texted:
+   on the Get more info form, the application, the household form, or a
+   follow-up form (onboarding, income verification, transportation). Never
+   numbers from a referral, and never after that number replies STOP. Each
+   number that agrees gets one welcome text (sendOptInConfirmations).
 
    Setup (see apps-script/README.md#texting): add the Script Properties
    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_MESSAGING_SERVICE_SID, then
@@ -32,7 +34,11 @@ const TEXTING = {
   // Carrier opt-out and opt-in words. Twilio also blocks texts to anyone who
   // replied STOP; these keep RAM HQ in step with it.
   stopWords: ['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'revoke', 'optout'],
-  startWords: ['start', 'unstop', 'yes']
+  startWords: ['start', 'unstop', 'yes'],
+  // Sent once to each number that agrees to texts, by the background job.
+  confirmation: 'BRYC: Thanks for signing up for updates from Baton Rouge Youth Coalition. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out.',
+  confirmationStaff: 'Automatic: opt-in confirmation',
+  confirmationsPerRun: 50
 };
 
 
@@ -137,12 +143,13 @@ function householdRecipients(ss, values) {
   records.sort((a, b) => (cleanValue(b['BRYC ID']) === id) - (cleanValue(a['BRYC ID']) === id));
 
   const optedOut = optedOutPhones(ss);
+  const agreed = householdsAgreed(ss);
   const byPhone = new Map();
   const add = (raw, who, record) => {
     const phone = textablePhone(raw);
     if (!cleanValue(raw) || normalizeText(raw) === 'none') return;
     const key = phone || 'invalid:' + cleanValue(raw);
-    const consent = normalizeText(record['Text Consent']) === 'yes';
+    const consent = hasTextConsent(record, agreed);
     const found = byPhone.get(key);
     if (found) {
       if (!found.who.includes(who)) found.who.push(who);
@@ -187,6 +194,85 @@ function textingView(ss, values) {
       message: cleanValue(r.Message), status: cleanValue(r.Status), staff: cleanValue(r.Staff), error: cleanValue(r.Error) }));
 
   return { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, recipients: recipients, messages: messages };
+}
+
+
+/* =========================================================
+   CONSENT
+   ========================================================= */
+
+// Household IDs whose account holder checked the texting box on the household form.
+function householdsAgreed(ss) {
+
+  const ids = new Set();
+  readObjects(ss.getSheetByName(PORTAL.householdsSheet)).forEach(h => {
+    if (normalizeText(h['Text Consent']) === 'yes' && cleanValue(h['Household ID'])) ids.add(cleanValue(h['Household ID']));
+  });
+  return ids;
+}
+
+
+function hasTextConsent(record, agreed) {
+
+  return normalizeText(record['Text Consent']) === 'yes' || (agreed && agreed.has(cleanValue(record['Household ID'])));
+}
+
+
+// Records a family's answer on MASTER for every student in the household (and
+// the BRYC IDs given). yes = they checked the box; false = they unchecked it
+// on the household form.
+function markTextConsent(ss, householdId, ids, yes) {
+
+  const master = ss.getSheetByName(CONFIG.masterSheet);
+  if (!master || master.getLastRow() < 2) return;
+  ensureHeaders(master, ['Text Consent', 'Text Consent Date']);
+  const headerMap = getHeaderMap(master);
+  const household = cleanValue(householdId), wanted = (ids || []).map(cleanValue).filter(Boolean);
+  const now = new Date();
+  readRows(master).forEach(r => {
+    const id = cleanValue(r.values['BRYC ID']);
+    if (!id || !((household && cleanValue(r.values['Household ID']) === household) || wanted.includes(id))) return;
+    const was = normalizeText(r.values['Text Consent']) === 'yes';
+    setMasterValue(master, r.row, headerMap, 'Text Consent', yes ? 'Yes' : 'No');
+    if (yes && !was) setMasterValue(master, r.row, headerMap, 'Text Consent Date', now);
+  });
+  if (typeof READ_MEMO !== 'undefined' && READ_MEMO) delete READ_MEMO[master.getName()];
+}
+
+
+// The background job (processPending) sends the welcome text to each number
+// that has agreed to texts and hasn't had one, outside quiet hours.
+function sendOptInConfirmations(ss) {
+
+  const settings = textingSettings();
+  if (!settings.ready || isQuietHours()) return 0;
+
+  const sheets = ensureTextingSheets(ss);
+  const done = new Set(readObjects(sheets.log).filter(r => cleanValue(r.Staff) === TEXTING.confirmationStaff).map(r => textablePhone(r.Phone)));
+  const optedOut = optedOutPhones(ss);
+  const agreed = householdsAgreed(ss);
+  const queue = new Map();
+  masterRows(ss).filter(r => hasTextConsent(r, agreed)).forEach(r => {
+    const first = cleanValue(r['Fellow First Name']) || 'Student';
+    [[r['Student Phone'], `${first} (student)`],
+     [r['Guardian Phone Number'], [r['Guardian First Name'], r['Guardian Last Name']].map(cleanValue).filter(Boolean).join(' ') || 'Parent/guardian'],
+     [r['Guardian 2 Phone'], cleanValue(r['Guardian 2 Name']) || 'Second parent/guardian']].forEach(([raw, who]) => {
+      const phone = textablePhone(raw);
+      if (phone && !done.has(phone) && !optedOut.has(phone) && !queue.has(phone)) queue.set(phone, { who: who, record: r });
+    });
+  });
+
+  let sent = 0;
+  [...queue.entries()].slice(0, TEXTING.confirmationsPerRun).forEach(([phone, q]) => {
+    const res = twilioFetch(settings, 'Messages.json', { To: '+1' + phone, MessagingServiceSid: settings.service, Body: TEXTING.confirmation });
+    const ok = res.code >= 200 && res.code < 300;
+    if (!ok && res.body && Number(res.body.code) === 21610) setOptOut(ss, phone, 'Opted out', 'STOP (from Twilio)');
+    appendByHeader(sheets.log, { Time: new Date(), Direction: 'Sent', 'BRYC ID': cleanValue(q.record['BRYC ID']), 'Household ID': cleanValue(q.record['Household ID']),
+      Who: q.who, Phone: phone, Message: TEXTING.confirmation, Status: ok ? cleanValue(res.body.status) || 'queued' : 'Failed',
+      'Twilio SID': ok ? cleanValue(res.body.sid) : '', Staff: TEXTING.confirmationStaff, Error: ok ? '' : twilioError(res.body) });
+    if (ok) sent++;
+  });
+  return sent;
 }
 
 

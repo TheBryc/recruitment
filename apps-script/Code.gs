@@ -427,6 +427,12 @@ function processPending() {
     } catch (err) {
       console.error('Draft cleanup: ' + err.message);
     }
+    // Welcome text to numbers that just agreed to texts (Texting.gs).
+    try {
+      sendOptInConfirmations(ss);
+    } catch (err) {
+      console.error('Texting confirmations: ' + err.message);
+    }
     // Refresh the Firebase copy the portal and workspace load from (Firebase.gs).
     try {
       syncEverything(ss);
@@ -755,8 +761,9 @@ function upsertMasterRecord(ss, brycId, response, identity, formConfig, sourceLi
 
   setMasterValue(master, row, headerMap, 'Data Authority Rank', Math.max(currentRank, formConfig.rank));
 
-  // Texting consent: the Get more info form and the application say that giving
-  // a phone number means agreeing to texts. Only a STOP reply takes it back (Texting.gs).
+  // Texting consent: the optional box on the Get more info form or the application.
+  // Leaving it unchecked on a later form doesn't take back consent given earlier;
+  // a STOP reply does (Texting.gs).
   if (formConfig.type !== 'referral' && normalizeText(pick(response, ['Text Consent'])) === 'yes') {
     setMasterValue(master, row, headerMap, 'Text Consent', 'Yes');
     setMasterValue(master, row, headerMap, 'Text Consent Date', timestamp);

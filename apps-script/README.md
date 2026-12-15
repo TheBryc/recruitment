@@ -220,7 +220,9 @@ When an interest form is processed (within 15 minutes), the family gets a "Thank
 
 The team can text a student's household from their record in the RAM Workspace. Each person gets their own text (never a group thread), and replies show on the record.
 
-**Who can be texted.** Numbers given on the **Get more info** form or the **application**. Both forms say, next to the phone numbers, that giving a number means agreeing to texts (with STOP and HELP), so submitting one sets **Text Consent** = Yes and **Text Consent Date** on MASTER (added automatically). Records from before this notice went live have no consent; reach those families by email or phone first. A referral can't opt a family in, because the family didn't give the number themselves: ask them to fill out Get more info. A number that replies **STOP** (or UNSUBSCRIBE, CANCEL, END, QUIT) can't be texted until it replies **START**. The record shows each person and why they can't be texted.
+**Who can be texted.** Only numbers whose family checked the optional texting box. It's on every family form that asks for a phone number: **Get more info**, the **application**, the portal's **household** form, and the **onboarding**, **income verification**, and **transportation** forms. One box per form covers the phone numbers on it. Checking it sets **Text Consent** = Yes and **Text Consent Date** on MASTER (added automatically). On the household form it covers every student in the household, opens already checked once they've agreed, and unchecking it there sets Text Consent to No. Leaving it unchecked on any other form doesn't take back consent given earlier. A referral can't opt a family in, because the family didn't give the number themselves: ask them to fill out Get more info. A number that replies **STOP** (or UNSUBSCRIBE, CANCEL, END, QUIT) can't be texted until it replies **START**. The record shows each person and why they can't be texted.
+
+**Welcome text.** Each number that agrees gets one text, sent by the 15-minute background job between 8 am and 8 pm: *"BRYC: Thanks for signing up for updates from Baton Rouge Youth Coalition. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out."* It's logged in SMS_LOG with Staff = "Automatic: opt-in confirmation" and never sent twice to the same number. The first run after setup sends it to everyone who agreed before Twilio was connected (up to 50 per run).
 
 **Limits.** Texts go out only from 8 am to 8 pm Central, up to 480 characters (about three texts' worth), and at most 400 a day from RAM HQ. Any active team member can text.
 
@@ -239,6 +241,10 @@ The team can text a student's household from their record in the RAM Workspace. 
 6. **Send replies to RAM HQ.** In Twilio, open the Messaging Service → **Integration** → **Send a webhook**, paste that address as the **Request URL** (method **POST**), and save.
 7. **Deploy a new version** (**Deploy → Manage deployments → pencil → Version: New version → Deploy**).
 8. **Test.** Open your own test record in the RAM Workspace, text yourself, and reply. Your reply should appear on the record within a few seconds of refreshing it.
+
+**HELP replies.** In Twilio, open the Messaging Service → **Opt-Out Management** and set the HELP reply to something like: *"BRYC Admissions: For help, email admissions@thebryc.org. Msg & data rates may apply. Reply STOP to opt out."*
+
+**Privacy Policy and Texting Terms.** The texting box links to `privacy.html` and `texting-terms.html` on this site. They're drafts: have BRYC leadership review them before submitting the Twilio campaign, and keep them in step with what BRYC actually does.
 
 **How replies are checked.** Twilio sends each reply to the private address. RAM HQ then reads that message back from Twilio with BRYC's own Account SID and Auth Token before saving it, so a forged request can't add a message. Twilio's own STOP handling (Messaging Service → **Opt-Out Management**) stays on; RAM HQ follows the same keywords.
 

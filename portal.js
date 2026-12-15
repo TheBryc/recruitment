@@ -509,6 +509,8 @@ function fillHouseholdForm(hh) {
   const form = $('#household-form'); form.reset();
   form.querySelectorAll('select[data-other]').forEach(s => s.dispatchEvent(new Event('change')));
   Object.entries(HOUSEHOLD_INPUTS).forEach(([col, name]) => setField(form, name, hh?.[col]));
+  // Texting stays agreed to until they uncheck it here or reply STOP.
+  if (form.elements.hhTextConsent) form.elements.hhTextConsent.checked = /^yes$/i.test(String(hh?.['Text Consent'] || '').trim());
   $('#hh-g2').hidden = !hasSecondGuardian(hh); $('#hh-add-g2').hidden = hasSecondGuardian(hh);
   form.elements.hhSecondGuardian.value = hasSecondGuardian(hh) ? 'Yes' : '';
   syncReveals(form);
