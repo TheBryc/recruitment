@@ -79,7 +79,7 @@ function handleStaff(payload) {
     const actions = { load: staffLoad, student: staffStudent, updateStudent: staffUpdateStudent, school: staffSchool,
       addContact: staffAddContact, logTouchpoint: staffLogTouchpoint, completeFollowUp: staffCompleteFollowUp,
       addSchool: staffAddSchool, saveGoals: staffSaveGoals, updateStudents: staffUpdateStudents, setFollowUp: staffSetFollowUp,
-      sendText: staffSendText };
+      sendText: staffSendText, texts: staffTexts, textThread: staffTextThread, textPhone: staffTextPhone };
     const action = actions[payload.staffAction];
     if (!action) throw new PortalError('Unknown request.');
 

@@ -31,6 +31,7 @@ const TEXTING = {
   quietFrom: 20,           // no texts from 8 pm ...
   quietUntil: 8,           // ... until 8 am, Central time
   shown: 40,               // texts shown on a student's record
+  threadShown: 200,        // texts shown in one Texts inbox conversation
   // Carrier opt-out and opt-in words. Twilio also blocks texts to anyone who
   // replied STOP; these keep RAM HQ in step with it.
   stopWords: ['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'revoke', 'optout'],
@@ -187,11 +188,11 @@ function textingView(ss, values) {
   const phones = new Set(recipients.map(r => r.phone).filter(Boolean));
   const household = cleanValue(values['Household ID']);
   const id = cleanValue(values['BRYC ID']);
+  const names = staffNames(ss);
   const messages = readObjects(ss.getSheetByName(TEXTING.logSheet))
     .filter(r => phones.has(textablePhone(r.Phone)) || cleanValue(r['BRYC ID']).split(', ').includes(id) || (household && cleanValue(r['Household ID']) === household))
     .slice(-TEXTING.shown)
-    .map(r => ({ time: isoDate(r.Time), direction: cleanValue(r.Direction), who: cleanValue(r.Who), phone: displayPhone(textablePhone(r.Phone)),
-      message: cleanValue(r.Message), status: cleanValue(r.Status), staff: cleanValue(r.Staff), error: cleanValue(r.Error) }));
+    .map(r => Object.assign(textMessageView(r, names), { phone: displayPhone(textablePhone(r.Phone)) }));
 
   return { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, recipients: recipients, messages: messages };
 }
@@ -286,10 +287,7 @@ function staffSendText(ss, staff, payload) {
   const settings = textingSettings();
   if (!settings.ready) throw new PortalError('Texting is not set up yet. A RAM administrator needs to connect Twilio (see the RAM HQ script README).');
 
-  const message = cleanValue(payload.message);
-  if (!message) throw new PortalError('Please write a message.');
-  if (message.length > TEXTING.maxLength) throw new PortalError(`Please keep texts under ${TEXTING.maxLength} characters.`);
-  if (isQuietHours()) throw new PortalError('Texts can only go out between 8 am and 8 pm Central time.');
+  const message = checkMessage(payload.message);
 
   const record = findMasterRecord(ss, cleanValue(payload.brycId));
   if (!record) throw new PortalError('We could not find that Fellow or prospective student.');
@@ -302,23 +300,11 @@ function staffSendText(ss, staff, payload) {
   if (blocked.length) throw new PortalError(`${blocked.map(r => r.who).join(', ')} can't be texted: ${blocked[0].reason.toLowerCase()}.`);
 
   const sheets = ensureTextingSheets(ss);
-  const today = Utilities.formatDate(textingNow(), PORTAL.timeZone, 'yyyy-MM-dd');
-  const sentToday = readObjects(sheets.log).filter(r => cleanValue(r.Direction) === 'Sent' && r.Time
-    && Utilities.formatDate(new Date(r.Time), PORTAL.timeZone, 'yyyy-MM-dd') === today).length;
-  if (sentToday + chosen.length > TEXTING.maxPerDay) throw new PortalError(`RAM HQ sends at most ${TEXTING.maxPerDay} texts a day. Please try again tomorrow.`);
+  checkDailyLimit(sheets, chosen.length);
 
   const household = cleanValue(record.values['Household ID']);
-  const results = chosen.map(r => {
-    const res = twilioFetch(settings, 'Messages.json', { To: '+1' + r.phone, MessagingServiceSid: settings.service, Body: message });
-    const ok = res.code >= 200 && res.code < 300;
-    const error = ok ? '' : twilioError(res.body);
-    // Twilio refuses numbers that replied STOP (21610): remember that here too.
-    if (!ok && res.body && Number(res.body.code) === 21610) setOptOut(ss, r.phone, 'Opted out', 'STOP (from Twilio)');
-    appendByHeader(sheets.log, { Time: new Date(), Direction: 'Sent', 'BRYC ID': r.brycId || record.values['BRYC ID'], 'Household ID': household,
-      Who: r.who, Phone: r.phone, Message: message, Status: ok ? cleanValue(res.body.status) || 'queued' : 'Failed',
-      'Twilio SID': ok ? cleanValue(res.body.sid) : '', Staff: staff.email, Error: error });
-    return { who: r.who, ok: ok, error: error };
-  });
+  const results = chosen.map(r => sendAndLog(ss, settings, sheets,
+    { phone: r.phone, who: r.who, brycId: r.brycId || record.values['BRYC ID'], household: household }, message, staff.email));
 
   const failed = results.filter(r => !r.ok);
   return {
@@ -326,6 +312,40 @@ function staffSendText(ss, staff, payload) {
     failed: failed.map(f => `${f.who}: ${f.error}`),
     student: studentDetail(ss, cleanValue(record.values['BRYC ID']))
   };
+}
+
+
+function checkMessage(value) {
+
+  const message = cleanValue(value);
+  if (!message) throw new PortalError('Please write a message.');
+  if (message.length > TEXTING.maxLength) throw new PortalError(`Please keep texts under ${TEXTING.maxLength} characters.`);
+  if (isQuietHours()) throw new PortalError('Texts can only go out between 8 am and 8 pm Central time.');
+  return message;
+}
+
+
+function checkDailyLimit(sheets, adding) {
+
+  const today = Utilities.formatDate(textingNow(), PORTAL.timeZone, 'yyyy-MM-dd');
+  const sentToday = readObjects(sheets.log).filter(r => cleanValue(r.Direction) === 'Sent' && r.Time
+    && Utilities.formatDate(new Date(r.Time), PORTAL.timeZone, 'yyyy-MM-dd') === today).length;
+  if (sentToday + adding > TEXTING.maxPerDay) throw new PortalError(`RAM HQ sends at most ${TEXTING.maxPerDay} texts a day. Please try again tomorrow.`);
+}
+
+
+// Sends one text and logs it. to: { phone, who, brycId, household }.
+function sendAndLog(ss, settings, sheets, to, message, staffEmail) {
+
+  const res = twilioFetch(settings, 'Messages.json', { To: '+1' + to.phone, MessagingServiceSid: settings.service, Body: message });
+  const ok = res.code >= 200 && res.code < 300;
+  const error = ok ? '' : twilioError(res.body);
+  // Twilio refuses numbers that replied STOP (21610): remember that here too.
+  if (!ok && res.body && Number(res.body.code) === 21610) setOptOut(ss, to.phone, 'Opted out', 'STOP (from Twilio)');
+  appendByHeader(sheets.log, { Time: new Date(), Direction: 'Sent', 'BRYC ID': cleanValue(to.brycId), 'Household ID': cleanValue(to.household),
+    Who: to.who, Phone: to.phone, Message: message, Status: ok ? cleanValue(res.body.status) || 'queued' : 'Failed',
+    'Twilio SID': ok ? cleanValue(res.body.sid) : '', Staff: staffEmail, Error: error });
+  return { who: to.who, ok: ok, error: error };
 }
 
 
@@ -437,4 +457,153 @@ function setOptOut(ss, phone, status, keyword) {
   if (found) writeRow(sheet, found.row, fields);
   else appendByHeader(sheet, fields);
   if (typeof READ_MEMO !== 'undefined' && READ_MEMO) delete READ_MEMO[sheet.getName()];
+}
+
+
+/* =========================================================
+   TEXTS INBOX (RAM Workspace → Texts)
+   One conversation per phone number, like a texting app: everything sent to
+   or received from that number, oldest first.
+   ========================================================= */
+
+// Every phone number on MASTER: who it belongs to, their students, and
+// whether that family agreed to texts.
+function phoneDirectory(ss) {
+
+  const agreed = householdsAgreed(ss);
+  const dir = new Map();
+  masterRows(ss).forEach(r => {
+    const id = cleanValue(r['BRYC ID']);
+    const first = cleanValue(r['Fellow First Name']);
+    const student = { id: id, name: [first, cleanValue(r['Fellow Last Name'])].filter(Boolean).join(' ') || id, school: cleanValue(r.School) };
+    const consent = hasTextConsent(r, agreed);
+    const guardian = [r['Guardian First Name'], r['Guardian Last Name']].map(cleanValue).filter(Boolean).join(' ');
+    const rel = cleanValue(r['Guardian Relationship']);
+    const rel2 = cleanValue(r['Guardian 2 Relationship']);
+    [[r['Student Phone'], `${first || 'Student'} (student)`, first || 'Student'],
+     [r['Guardian Phone Number'], (guardian || 'Parent/guardian') + (rel ? ` (${rel.toLowerCase()})` : ''), guardian || 'Parent/guardian'],
+     [r['Guardian 2 Phone'], (cleanValue(r['Guardian 2 Name']) || 'Second parent/guardian') + (rel2 ? ` (${rel2.toLowerCase()})` : ''), cleanValue(r['Guardian 2 Name']) || 'Second parent/guardian']]
+      .forEach(([raw, who, name]) => {
+        const phone = textablePhone(raw);
+        if (!phone) return;
+        const d = dir.get(phone) || { phone: phone, who: [], name: name, students: [], household: '', consent: false };
+        if (!d.who.includes(who)) d.who.push(who);
+        if (!d.students.some(x => x.id === id)) d.students.push(student);
+        d.household = d.household || cleanValue(r['Household ID']);
+        d.consent = d.consent || consent;
+        dir.set(phone, d);
+      });
+  });
+  return dir;
+}
+
+
+function staffNames(ss) {
+
+  const names = {};
+  readObjects(staffSheet(ss)).forEach(r => {
+    const email = cleanValue(r.Email).toLowerCase(), name = cleanValue(r.Name);
+    if (!email) return;
+    const parts = name.split(/\s+/).filter(Boolean);
+    names[email] = parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : name || email;
+  });
+  return names;
+}
+
+
+function textMessageView(r, names) {
+
+  const staff = cleanValue(r.Staff);
+  return { time: isoDate(r.Time), direction: cleanValue(r.Direction) === 'Received' ? 'Received' : 'Sent', who: cleanValue(r.Who),
+    message: cleanValue(r.Message).replace(/^'(?=[=+\-@])/, ''), status: cleanValue(r.Status), error: cleanValue(r.Error),
+    staff: staff === TEXTING.confirmationStaff ? 'Automatic welcome text' : names[staff.toLowerCase()] || staff, automatic: staff === TEXTING.confirmationStaff };
+}
+
+
+function conversationHeader(phone, entry, optedOut, fallbackWho) {
+
+  const reason = !entry ? 'Not on MASTER' : optedOut.has(phone) ? 'Replied STOP' : !entry.consent ? 'No texting consent on file' : '';
+  return { phone: phone, display: displayPhone(phone), name: entry ? entry.name : (fallbackWho || displayPhone(phone)),
+    who: entry ? entry.who.join(', ') : fallbackWho || '', students: entry ? entry.students : [], canText: !reason, reason: reason };
+}
+
+
+// A family's last text still needs an answer, unless it was STOP/START or a
+// phone reaction ("Loved “Hi Ms. Thomas…”").
+function needsReply(m) {
+
+  if (m.direction !== 'Received') return false;
+  if (TEXTING.stopWords.concat(TEXTING.startWords).includes(normalizeText(m.message).replace(/[^a-z]/g, ''))) return false;
+  return !/^(Loved|Liked|Disliked|Laughed at|Emphasized|Questioned|Reacted .{1,4} to) ["“]/.test(m.message);
+}
+
+
+// The inbox: every conversation, newest first, plus everyone who can be
+// texted (for starting a new conversation).
+function staffTexts(ss, staff) {
+
+  const settings = textingSettings();
+  const dir = phoneDirectory(ss);
+  const optedOut = optedOutPhones(ss);
+  const names = staffNames(ss);
+  const threads = new Map();
+  readObjects(ss.getSheetByName(TEXTING.logSheet)).forEach(r => {
+    const phone = textablePhone(r.Phone);
+    if (!phone) return;
+    const t = threads.get(phone) || { count: 0, last: null };
+    t.count++; t.last = r;
+    threads.set(phone, t);
+  });
+
+  const conversations = [...threads.entries()].map(([phone, t]) => {
+    const last = textMessageView(t.last, names);
+    return Object.assign(conversationHeader(phone, dir.get(phone), optedOut, cleanValue(t.last.Who)), {
+      count: t.count, lastTime: last.time, lastDirection: last.direction, preview: last.message.slice(0, 140),
+      lastStaff: last.staff, needsReply: needsReply(last)
+    });
+  }).sort((a, b) => String(b.lastTime).localeCompare(String(a.lastTime)));
+
+  const contacts = [...dir.values()].filter(d => d.consent && !optedOut.has(d.phone))
+    .map(d => ({ phone: d.phone, display: displayPhone(d.phone), name: d.name, who: d.who.join(', '), students: d.students }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return { texting: { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength }, conversations: conversations, contacts: contacts };
+}
+
+
+// One conversation: everything sent to or received from a phone number.
+function staffTextThread(ss, staff, payload) {
+
+  const phone = textablePhone(payload.phone);
+  if (!phone) throw new PortalError('That is not a valid US phone number.');
+  const names = staffNames(ss);
+  const rows = readObjects(ss.getSheetByName(TEXTING.logSheet)).filter(r => textablePhone(r.Phone) === phone);
+  const last = rows[rows.length - 1];
+  return {
+    texting: { ready: textingSettings().ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength },
+    conversation: conversationHeader(phone, phoneDirectory(ss).get(phone), optedOutPhones(ss), last ? cleanValue(last.Who) : ''),
+    messages: rows.slice(-TEXTING.threadShown).map(r => textMessageView(r, names))
+  };
+}
+
+
+// Texts one phone number from the inbox. Same rules as texting from a record:
+// the number must be on MASTER with consent and must not have replied STOP.
+function staffTextPhone(ss, staff, payload) {
+
+  const settings = textingSettings();
+  if (!settings.ready) throw new PortalError('Texting is not set up yet. A RAM administrator needs to connect Twilio (see the RAM HQ script README).');
+  const message = checkMessage(payload.message);
+  const phone = textablePhone(payload.phone);
+  if (!phone) throw new PortalError('That is not a valid US phone number.');
+
+  const entry = phoneDirectory(ss).get(phone);
+  const header = conversationHeader(phone, entry, optedOutPhones(ss), '');
+  if (!header.canText) throw new PortalError(`${header.name} can't be texted: ${header.reason.toLowerCase()}.`);
+
+  const sheets = ensureTextingSheets(ss);
+  checkDailyLimit(sheets, 1);
+  const result = sendAndLog(ss, settings, sheets,
+    { phone: phone, who: entry.who.join(', '), brycId: entry.students.map(x => x.id).join(', '), household: entry.household }, message, staff.email);
+  return Object.assign(staffTextThread(ss, staff, { phone: phone }), { sent: result.ok ? 1 : 0, failed: result.ok ? [] : [result.error] });
 }

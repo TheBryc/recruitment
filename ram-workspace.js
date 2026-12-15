@@ -14,7 +14,8 @@ const PAGES = {
   applications: ['Applications', 'Everyone who has applied. Review applications, update their status, and record decisions.'],
   fellows: ['Fellows', 'New Fellows who finished onboarding.'],
   followups: ['Follow-ups', 'Next steps for prospective students, Fellows, and schools.'],
-  schools: ['School Partnerships', 'Contacts, visits, and follow-ups for every school.']
+  schools: ['School Partnerships', 'Contacts, visits, and follow-ups for every school.'],
+  texts: ['Texts', 'Every text conversation with families, one per phone number. Replies from families show up here.']
 };
 const FELLOW_STATUSES = ['Matriculating', 'RAM Complete'];
 
@@ -44,6 +45,8 @@ function navigate(page) {
   $('#staff-heading').textContent = PAGES[page][0]; $('#staff-description').textContent = PAGES[page][1];
   $$('.ws-subnav').forEach(n => { n.hidden = n.id !== 'subnav-' + page; });
   feedback(''); window.scrollTo({top: 0, behavior: 'instant'});
+  $('#staff').classList.toggle('texts-mode', page === 'texts');
+  if (page === 'texts') openTexts();
 }
 
 // Sidebar sub-menus: Overview by recruitment year, Applications and Fellows by
@@ -94,9 +97,11 @@ function load(next, apiFn, opts = {}) {
   options($('#application-decision'), data.lists.decision, 3);
   options($('#schools-status'), data.lists.partnershipStatuses, 2);
   renderAll();
+  if (!opts.copy) loadTexts(true);
 }
 
 function reset() {
+  txReset();
   data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; closeDrawer();
   ['#ws-goals', '#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#prospects-body', '#applications-body', '#fellows-body', '#workspace-tasks', '#schools-body']
     .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
@@ -737,10 +742,10 @@ const when = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d
 function textsSection(s) {
   const t = s.texting;
   if (!t) return '';
-  const thread = t.messages.length ? `<ul class="ws-history ws-texts">${t.messages.map(m => `<li class="${m.direction === 'Received' ? 'ws-text-in' : 'ws-text-out'}">
-      <strong>${m.direction === 'Received' ? '← ' + esc(m.who || m.phone) : '→ ' + esc(m.who || m.phone)}</strong><p>${esc(m.message)}</p>
-      <small>${esc([when(m.time), m.direction === 'Sent' && m.staff, m.status, m.error].filter(Boolean).join(' · '))}</small></li>`).join('')}</ul>`
-    : '<p class="ws-detail-muted">No texts yet.</p>';
+  const phones = t.recipients.filter(r => r.phone);
+  const links = phones.length ? `<p class="tx-open-links">Open in Texts: ${phones.map(r => `<button class="workspace-text-button" data-tx-open="${esc(r.phone)}" type="button">${esc(r.who.split(',')[0])}</button>`).join(' · ')}</p>` : '';
+  const thread = (t.messages.length ? `<div class="tx-thread tx-thread-compact">${bubbles(t.messages.map(m => Object.assign({}, m, {label: m.who})))}</div>`
+    : '<p class="ws-detail-muted">No texts yet.</p>') + links;
   if (!t.ready) return `<h3>Texts</h3><p class="ws-detail-muted">Texting isn't connected yet. A RAM administrator needs to add the Twilio settings to RAM HQ.</p>${thread}`;
   if (!t.recipients.length) return `<h3>Texts</h3><p class="ws-detail-muted">No phone numbers on file for this household.</p>${thread}`;
   const anyone = t.recipients.some(r => r.canText);
@@ -760,6 +765,7 @@ function textsSection(s) {
 }
 
 function wireTexts(s) {
+  const compact = $('#workspace-detail-content .tx-thread-compact'); if (compact) compact.scrollTop = compact.scrollHeight;
   const form = $('#ws-text-form'), body = $('#ws-text-body');
   if (!form || !body) return;
   body.addEventListener('input', () => { form.dataset.touched = '1'; $('#ws-text-count').textContent = `${body.value.length} / ${s.texting.maxLength}`; });
@@ -871,6 +877,177 @@ function renderSchool(s) {
   send('#ws-touch-form', 'logTouchpoint', 'touchpoint');
   $$('#workspace-detail-content .ws-form').forEach(f => f.addEventListener('input', () => { f.dataset.touched = '1'; }));
 }
+
+/* ---------- Texts inbox (one conversation per phone number) ---------- */
+
+let tx = null, txFilter = 'all', txPhone = '', txThread = null, txPicking = false, txTimer = null, txLoading = null;
+
+function txReset() { tx = null; txPhone = ''; txThread = null; txPicking = false; clearInterval(txTimer); txTimer = null; const l = $('#tx-list'); if (l) l.replaceChildren(); renderTxMain(); txBadge(); }
+
+const initials = name => String(name || '?').replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '#';
+const dayKey = iso => new Date(iso).toLocaleDateString('en-CA');
+const dayLabel = iso => { const d = new Date(iso), t = new Date(), y = new Date(); y.setDate(t.getDate() - 1);
+  return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-US', {weekday: 'long', month: 'short', day: 'numeric', year: 'numeric'}); };
+const shortWhen = iso => { const d = iso ? new Date(iso) : null; if (!d || isNaN(d)) return '';
+  return d.toDateString() === new Date().toDateString() ? clock(d) : d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'}); };
+
+// Texts over 160 plain characters (70 with emoji or curly quotes) are split
+// into segments, and Twilio bills each one.
+function segments(text) {
+  if (!text) return 0;
+  const gsm = /^[A-Za-z0-9 \r\n@£$¥èéùìòÇØøÅå_ÆæßÉ!"#%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\\[~\]|€]*$/.test(text);
+  const len = [...text].length;
+  return gsm ? (len <= 160 ? 1 : Math.ceil(len / 153)) : (len <= 70 ? 1 : Math.ceil(len / 67));
+}
+
+// Chat bubbles, oldest first, with a line for each new day.
+function bubbles(messages) {
+  let day = '';
+  return messages.map(m => {
+    const out = m.direction !== 'Received', failed = /failed/i.test(m.status);
+    const sep = m.time && dayKey(m.time) !== day ? `<div class="tx-day"><span>${esc(dayLabel(m.time))}</span></div>` : '';
+    if (m.time) day = dayKey(m.time);
+    const meta = out ? [m.label && m.label !== m.staff ? 'To ' + m.label : '', m.staff, segments(m.message) > 1 ? segments(m.message) + ' segments' : '', m.time && clock(new Date(m.time)), failed ? 'Not delivered' : m.status && !/queued|accepted|sent|delivered/i.test(m.status) ? m.status : '']
+      : [m.label, m.time && clock(new Date(m.time)), /opt/i.test(m.status) ? m.status : ''];
+    return `${sep}<div class="tx-msg ${out ? 'tx-out' : 'tx-in'}${m.automatic ? ' tx-auto' : ''}${failed ? ' tx-failed' : ''}">
+      <div class="tx-bubble">${esc(m.message)}</div>
+      <div class="tx-meta">${esc(meta.filter(Boolean).join(' · '))}${failed && m.error ? `<span class="tx-error">${esc(m.error)}</span>` : ''}</div></div>`;
+  }).join('');
+}
+
+async function loadTexts(quiet) {
+  if (!api) return;
+  if (txLoading) return txLoading;
+  txLoading = (async () => {
+    try { tx = await api('texts'); renderTxList(); txBadge(); }
+    catch (e) { if (!quiet) $('#tx-list').innerHTML = `<p class="tx-empty">${esc(e.message)}</p>`; }
+    txLoading = null;
+  })();
+  return txLoading;
+}
+
+function txBadge() {
+  const n = tx ? tx.conversations.filter(c => c.needsReply).length : 0;
+  const b = $('#tx-nav-count'); if (b) { b.textContent = n; b.hidden = !n; }
+  const c = $('#tx-reply-count'); if (c) c.textContent = n ? n : '';
+}
+
+function openTexts() {
+  if (!tx) { $('#tx-list').innerHTML = '<p class="tx-empty">Loading conversations from RAM HQ…</p>'; }
+  loadTexts().then(() => { if (txPhone) loadThread(txPhone, true); });
+  renderTxMain();
+  clearInterval(txTimer);
+  // While the Texts page is open, check for new replies every 45 seconds.
+  txTimer = setInterval(() => {
+    if (!$('#staff-texts')?.classList.contains('active')) { clearInterval(txTimer); txTimer = null; return; }
+    if (document.hidden) return;
+    loadTexts(true).then(() => { if (txPhone && !$('#tx-body')?.value) loadThread(txPhone, true); });
+  }, 45000);
+}
+
+function renderTxList() {
+  const list = $('#tx-list'); if (!list) return;
+  if (!tx) return;
+  if (!tx.texting.ready) $('#tx-setup').hidden = false;
+  const q = ($('#tx-search')?.value || '').trim().toLowerCase();
+  const rows = tx.conversations.filter(c => (txFilter !== 'reply' || c.needsReply)
+    && (!q || [c.name, c.who, c.display, c.phone, c.preview, ...c.students.map(s => s.name + ' ' + s.id + ' ' + s.school)].join(' ').toLowerCase().includes(q)));
+  list.innerHTML = rows.length ? rows.map(c => `<button class="tx-item${c.phone === txPhone ? ' chosen' : ''}${c.needsReply ? ' unread' : ''}" data-tx-open="${esc(c.phone)}" type="button">
+      <span class="tx-avatar" aria-hidden="true">${esc(initials(c.name))}</span>
+      <span class="tx-item-body"><span class="tx-item-top"><strong>${esc(c.name)}</strong><time>${esc(shortWhen(c.lastTime))}</time></span>
+        <span class="tx-preview">${c.lastDirection === 'Sent' ? `<b>${esc(c.lastStaff === 'Automatic welcome text' ? 'Auto' : (c.lastStaff || 'BRYC').split(' ')[0])}:</b> ` : ''}${esc(c.preview)}</span>
+        <span class="tx-tags">${c.students.slice(0, 2).map(s => `<span class="tx-tag">${esc(s.name)}</span>`).join('')}${c.students.length > 2 ? `<span class="tx-tag">+${c.students.length - 2}</span>` : ''}${c.canText ? '' : `<span class="tx-tag gray">${esc(c.reason)}</span>`}</span></span>
+      ${c.needsReply ? '<span class="tx-dot" aria-label="Needs a reply"></span>' : ''}</button>`).join('')
+    : `<p class="tx-empty">${tx.conversations.length ? 'No conversations match.' : 'No texts yet. Start one with the pencil button.'}</p>`;
+}
+
+async function loadThread(phone, quiet) {
+  txPhone = phone; txPicking = false;
+  $('#tx-app')?.classList.add('show-thread');
+  renderTxList();
+  if (!quiet || !txThread || txThread.conversation.phone !== phone) { txThread = null; renderTxMain(); }
+  try {
+    const out = await api('textThread', {phone});
+    if (txPhone !== phone) return;
+    const draft = $('#tx-body')?.value || '';
+    txThread = out; renderTxMain();
+    if (draft && $('#tx-body')) { $('#tx-body').value = draft; txCount(); }
+  } catch (e) { if (!quiet) $('#tx-main').innerHTML = `<p class="tx-empty">${esc(e.message)}</p>`; }
+}
+
+function renderTxMain() {
+  const main = $('#tx-main'); if (!main) return;
+  if (txPicking) return renderTxPicker();
+  if (!txPhone) { main.innerHTML = `<div class="tx-blank"><div class="tx-blank-icon" aria-hidden="true">💬</div><p>Pick a conversation, or start a new one with the pencil button.</p></div>`; return; }
+  if (!txThread) { main.innerHTML = '<p class="tx-empty">Loading the conversation…</p>'; return; }
+  const c = txThread.conversation, t = txThread.texting;
+  const blocked = !t.ready ? 'Texting isn\'t connected yet. A RAM administrator needs to add the Twilio settings to RAM HQ.'
+    : !c.canText ? `${c.name} can't be texted: ${c.reason.toLowerCase()}.` : '';
+  main.innerHTML = `<header class="tx-head">
+      <button class="tx-back" id="tx-back" type="button" aria-label="Back to conversations">←</button>
+      <span class="tx-avatar" aria-hidden="true">${esc(initials(c.name))}</span>
+      <div class="tx-head-who"><strong>${esc(c.name)}</strong><span>${esc(c.display)}${c.who && c.who !== c.name ? ' · ' + esc(c.who) : ''}</span></div>
+      <div class="tx-head-students">${c.students.map(s => `<button class="tx-tag tx-student" data-open-student="${esc(s.id)}" type="button">${esc(s.name)} ↗</button>`).join('')}</div>
+    </header>
+    <div class="tx-thread" id="tx-thread">${txThread.messages.length ? bubbles(txThread.messages) : '<p class="tx-empty">No texts with this number yet.</p>'}</div>
+    <form class="tx-compose-form" id="tx-form">
+      ${blocked ? `<p class="tx-blocked">${esc(blocked)}</p>` : `
+      <label class="sr-only" for="tx-body">Message</label>
+      <textarea id="tx-body" maxlength="${t.maxLength}" rows="2" placeholder="Type your message…"></textarea>
+      <div class="tx-compose-bar"><span id="tx-count" class="tx-count">0 / ${t.maxLength}</span>
+        ${t.quiet ? '<span class="tx-quiet">Texts can only go out between 8 am and 8 pm Central.</span>' : ''}
+        <span class="tx-send-msg" id="tx-send-msg" role="status"></span>
+        <button class="btn btn-primary tx-send" id="tx-send" type="submit" ${t.quiet ? 'disabled' : ''}>Send</button></div>`}
+    </form>`;
+  const th = $('#tx-thread'); th.scrollTop = th.scrollHeight;
+}
+
+function txCount() {
+  const body = $('#tx-body'), n = body.value.length, seg = segments(body.value);
+  $('#tx-count').textContent = `${n} / ${txThread.texting.maxLength}${seg > 1 ? ` · ${seg} segments` : ''}`;
+}
+
+async function txSend(e) {
+  e.preventDefault();
+  const body = $('#tx-body'), msg = $('#tx-send-msg'), b = $('#tx-send');
+  const message = body.value.trim();
+  if (!message) { msg.textContent = 'Please write a message.'; return; }
+  b.disabled = true; msg.textContent = 'Sending…';
+  try {
+    const out = await api('textPhone', {phone: txPhone, message});
+    txThread = out; renderTxMain();
+    if (out.failed.length) $('#tx-send-msg').textContent = 'Not sent: ' + out.failed.join('; ');
+    loadTexts(true);
+  } catch (err) { msg.textContent = err.message; b.disabled = false; }
+}
+
+function renderTxPicker() {
+  const main = $('#tx-main');
+  const people = tx ? tx.contacts : [];
+  main.innerHTML = `<header class="tx-head"><button class="tx-back" id="tx-back" type="button" aria-label="Back to conversations">←</button><div class="tx-head-who"><strong>New text</strong><span>Students and parents/guardians who agreed to texts</span></div></header>
+    <div class="tx-picker"><label class="workspace-search-label">Who do you want to text?<input id="tx-pick-search" type="search" placeholder="Student, parent/guardian, school, or phone number"/></label>
+    <div class="tx-pick-list" id="tx-pick-list"></div></div>`;
+  const draw = () => {
+    const q = $('#tx-pick-search').value.trim().toLowerCase();
+    const rows = people.filter(p => !q || [p.name, p.who, p.display, p.phone, ...p.students.map(s => s.name + ' ' + s.school)].join(' ').toLowerCase().includes(q)).slice(0, 60);
+    $('#tx-pick-list').innerHTML = rows.length ? rows.map(p => `<button class="tx-item" data-tx-open="${esc(p.phone)}" type="button"><span class="tx-avatar" aria-hidden="true">${esc(initials(p.name))}</span>
+      <span class="tx-item-body"><span class="tx-item-top"><strong>${esc(p.who)}</strong><time>${esc(p.display)}</time></span><span class="tx-tags">${p.students.map(s => `<span class="tx-tag">${esc(s.name)}${s.school ? ' · ' + esc(s.school) : ''}</span>`).join('')}</span></span></button>`).join('')
+      : `<p class="tx-empty">${people.length ? 'No one matches.' : 'No one has agreed to texts yet.'}</p>`;
+  };
+  $('#tx-pick-search').addEventListener('input', draw); draw(); $('#tx-pick-search').focus();
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tx-open],[data-tx-filter],#tx-new,#tx-back');
+  if (!t || !t.closest('#staff') || !api) return;
+  if (t.dataset.txOpen) { if (!$('#staff-texts').classList.contains('active')) { closeDrawer(); navigate('texts'); } loadThread(t.dataset.txOpen); }
+  else if (t.dataset.txFilter) { txFilter = t.dataset.txFilter; $$('[data-tx-filter]').forEach(b => b.classList.toggle('chosen', b === t)); renderTxList(); }
+  else if (t.id === 'tx-new') { txPicking = true; txPhone = ''; renderTxList(); $('#tx-app').classList.add('show-thread'); renderTxMain(); }
+  else if (t.id === 'tx-back') { txPicking = false; txPhone = ''; txThread = null; $('#tx-app').classList.remove('show-thread'); renderTxList(); renderTxMain(); }
+});
+document.addEventListener('input', e => { if (e.target.id === 'tx-body') txCount(); else if (e.target.id === 'tx-search') renderTxList(); });
+document.addEventListener('submit', e => { if (e.target.id === 'tx-form') txSend(e); });
+document.addEventListener('keydown', e => { if (e.target.id === 'tx-body' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#tx-form').requestSubmit(); } });
 
 /* ---------- events ---------- */
 
