@@ -194,7 +194,11 @@ function textingView(ss, values) {
     .slice(-TEXTING.shown)
     .map(r => Object.assign(textMessageView(r, names), { phone: displayPhone(textablePhone(r.Phone)) }));
 
-  return { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, recipients: recipients, messages: messages };
+  const consent = { agreed: hasTextConsent(values, householdsAgreed(ss)), date: isoDate(values['Text Consent Date']),
+    source: cleanValue(values['Text Consent Source']), by: cleanValue(values['Text Consent Recorded By']) };
+  if (names[consent.by.toLowerCase()]) consent.by = names[consent.by.toLowerCase()];
+
+  return { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, recipients: recipients, messages: messages, consent: consent };
 }
 
 

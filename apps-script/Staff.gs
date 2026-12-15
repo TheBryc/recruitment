@@ -61,6 +61,16 @@ const STAFF = {
   partnershipStatuses: ['Prospect', 'Active', 'Paused', 'Inactive'],
   campuses: ['Downtown', 'Airline'],
   programDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday'],
+  // How a family agreed to texts when staff record it (Twilio calls these
+  // paper and verbal opt-in). Keep proof: the sheet, or a note of the call.
+  consentSources: ['Paper sign-up sheet', 'In person (verbal)', 'Phone call (verbal)', 'Other (explain in the note)'],
+  // "How did you first hear about BRYC?" choices, the same as Get more info.
+  heardAbout: ['BRYC representative (school presentation, lunch visit, college fair)', 'Letter from BRYC', 'Student in BRYC', 'BRYC Alumni',
+    'Someone from your school (teacher, counselor)', 'Family, friends, colleagues', 'Advertisement (billboard, yard sign, poster, social media)'],
+  // Fields staff can fill in when adding a prospect by hand. None are required
+  // except the student's first name.
+  prospectFields: ['Student First Name', 'Student Last Name', 'School', 'Current Grade', 'Student Phone', 'Student Email',
+    'Guardian First Name', 'Guardian Last Name', 'Guardian Relationship', 'Guardian Phone', 'Guardian Email', 'How did you first hear about BRYC?'],
   maxNote: 2000
 };
 
@@ -79,7 +89,8 @@ function handleStaff(payload) {
     const actions = { load: staffLoad, student: staffStudent, updateStudent: staffUpdateStudent, school: staffSchool,
       addContact: staffAddContact, logTouchpoint: staffLogTouchpoint, completeFollowUp: staffCompleteFollowUp,
       addSchool: staffAddSchool, saveGoals: staffSaveGoals, updateStudents: staffUpdateStudents, setFollowUp: staffSetFollowUp,
-      sendText: staffSendText, texts: staffTexts, textThread: staffTextThread, textPhone: staffTextPhone };
+      sendText: staffSendText, texts: staffTexts, textThread: staffTextThread, textPhone: staffTextPhone,
+      addProspect: staffAddProspect, setTextConsent: staffSetTextConsent };
     const action = actions[payload.staffAction];
     if (!action) throw new PortalError('Unknown request.');
 
@@ -551,7 +562,7 @@ function studentSummary(r, context) {
     year: cleanValue(r['Program Year']), grade: cleanValue(r.Grade), school: cleanValue(r.School),
     // The funnel: the grade they'd be in for the recruitment year, and their campus.
     recruitGrade: recruitGrade(r, context), campus: own || fromSchool, campusFrom: own ? 'student' : fromSchool ? 'school' : '',
-    source: cleanValue(r['Recruitment Source']),
+    source: cleanValue(r['Recruitment Source']), addedBy: cleanValue(r['Added By']),
     guardian: [r['Guardian First Name'], r['Guardian Last Name']].map(cleanValue).filter(Boolean).join(' '),
     guardianPhone: cleanValue(r['Guardian Phone Number']), guardianEmail: cleanValue(r['Guardian Email']),
     referral: isoDate(r['Referral Date']), inquiry: isoDate(r['Inquiry Date']), applied: isoDate(r['Application Date']),
@@ -795,6 +806,7 @@ function staffLists(ss) {
     contactTitles: STAFF.contactTitles, contactMethods: STAFF.contactMethods,
     touchpointTypes: STAFF.touchpointTypes, partnershipStatuses: STAFF.partnershipStatuses,
     campuses: STAFF.campuses, programDays: STAFF.programDays,
+    consentSources: STAFF.consentSources, heardAbout: STAFF.heardAbout,
     grades: column('Grade').length ? column('Grade').filter(g => Number((g.match(/\d{1,2}/) || [])[0]) >= STAFF.firstGrade) : STAFF.grades
   };
 }
@@ -935,4 +947,120 @@ function parseDay(value) {
 function isTrue(value) {
 
   return value === true || ['true', 'yes', '1'].includes(normalizeText(value));
+}
+
+
+/* =========================================================
+   MANUAL ENTRY AND STAFF-RECORDED TEXTING CONSENT
+   ========================================================= */
+
+// Checks what staff said about texting consent. Returns null when they didn't
+// check the box, or { how, note } when they did.
+function consentFromStaff(raw) {
+
+  const c = raw || {};
+  if (!isTrue(c.agreed)) return null;
+  const how = cleanValue(c.how);
+  if (!STAFF.consentSources.includes(how)) throw new PortalError('Please choose how the family agreed to texts.');
+  const note = cleanValue(c.note).slice(0, 300);
+  if (how.startsWith('Other') && !note) throw new PortalError('Please add a note about how the family agreed to texts.');
+  return { how: how, note: note };
+}
+
+
+// A prospect a team member adds by hand (from a school visit, a call, a
+// sign-up sheet). Saved to INQUIRIES_RAW like a Get more info form, marked
+// Entered By, and processed right away. No thank-you email goes out.
+// payload: { fields: {...}, notes, consent: { agreed, how, note } }
+function staffAddProspect(ss, staff, payload) {
+
+  const input = payload.fields || {};
+  const fields = {};
+  STAFF.prospectFields.forEach(h => {
+    let v = cleanValue(input[h]).slice(0, CONFIG.maxValueLength);
+    if (/^[=+\-@]/.test(v)) v = "'" + v;
+    if (v) fields[h] = v;
+  });
+  if (!fields['Student First Name']) throw new PortalError("Please enter at least the student's first name.");
+  ['Student Phone', 'Guardian Phone'].forEach(h => {
+    if (fields[h] && !textablePhone(fields[h])) throw new PortalError(`${h} doesn't look like a 10-digit US number.`);
+  });
+
+  const consent = consentFromStaff(payload.consent);
+  if (consent && !fields['Student Phone'] && !fields['Guardian Phone']) throw new PortalError('Add a phone number to record that the family agreed to texts.');
+
+  const sheet = ss.getSheetByName(CONFIG.forms.inquiry.sheet);
+  const extra = ['Entered By', 'Submitted By', 'Text Consent', 'Text Consent Source', 'Thank-You Sent'];
+  ensureHeaders(sheet, STAFF.prospectFields.concat(extra));
+  Object.assign(fields, {
+    Timestamp: new Date(), 'Entered By': staff.email, 'Submitted By': 'BRYC team (manual entry)',
+    'How did you first hear about BRYC?': fields['How did you first hear about BRYC?'] || 'BRYC team (manual entry)',
+    // Entered by hand, so there is no family to thank by email.
+    'Thank-You Sent': 'Not sent (manual entry)'
+  });
+  if (consent) Object.assign(fields, { 'Text Consent': 'Yes', 'Text Consent Source': consent.how + (consent.note ? ': ' + consent.note : '') });
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let id;
+  try {
+    appendByHeader(sheet, fields);
+    const row = sheet.getLastRow();
+    processResponseRow(ss, sheet, row);
+    id = cleanValue(getResponseObject(sheet, row)['BRYC ID']);
+  } finally {
+    lock.releaseLock();
+  }
+  if (typeof READ_MEMO !== 'undefined' && READ_MEMO) Object.keys(READ_MEMO).forEach(k => delete READ_MEMO[k]);
+
+  const notes = cleanValue(payload.notes).slice(0, STAFF.maxNote);
+  const master = ss.getSheetByName(CONFIG.masterSheet);
+  ensureHeaders(master, ['Added By']);
+  const found = id ? findRow(master, 'BRYC ID', id) : null;
+  if (found) {
+    const map = getHeaderMap(master);
+    // Who added them by hand, unless the student was already on MASTER.
+    setMasterIfBlank(master, found.row, map, 'Added By', staff.email);
+    if (notes) {
+      const was = cleanValue(getMasterValue(master, found.row, map, 'RAM Notes'));
+      setMasterValue(master, found.row, map, 'RAM Notes', (was ? was + '\n' + notes : notes).replace(/^[=+\-@]/, "'$&"));
+    }
+  }
+  logStaffChange(ss, staff, 'Added prospect', id, 'Manual entry', '', [fields['Student First Name'], fields['Student Last Name']].filter(Boolean).join(' '));
+  if (consent) logStaffChange(ss, staff, 'Recorded texting consent', id, 'Text Consent', '', 'Yes: ' + fields['Text Consent Source']);
+
+  return { brycId: id, student: studentDetail(ss, id) };
+}
+
+
+// Records (or removes) a household's texting consent from a student's record.
+// payload: { brycId, consent: { agreed, how, note } }
+function staffSetTextConsent(ss, staff, payload) {
+
+  const id = cleanValue(payload.brycId);
+  const record = findMasterRecord(ss, id);
+  if (!record) throw new PortalError('We could not find that Fellow or prospective student.');
+  const consent = consentFromStaff(payload.consent);
+  const household = cleanValue(record.values['Household ID']);
+
+  markTextConsent(ss, household, [id], !!consent);
+  // Taking consent back also clears the household form's yes, which covers every student in it.
+  const homes = !consent && household ? ss.getSheetByName(PORTAL.householdsSheet) : null;
+  if (homes) readRows(homes).filter(r => cleanValue(r.values['Household ID']) === household && normalizeText(r.values['Text Consent']) === 'yes')
+    .forEach(r => writeRow(homes, r.row, { 'Text Consent': 'No' }));
+  const master = ss.getSheetByName(CONFIG.masterSheet);
+  ensureHeaders(master, ['Text Consent Source', 'Text Consent Recorded By']);
+  const map = getHeaderMap(master);
+  const source = consent ? consent.how + (consent.note ? ': ' + consent.note : '') : '';
+  readRows(master).forEach(r => {
+    const rid = cleanValue(r.values['BRYC ID']);
+    if (!rid || !(rid === id || (household && cleanValue(r.values['Household ID']) === household))) return;
+    setMasterValue(master, r.row, map, 'Text Consent Source', source ? source.replace(/^[=+\-@]/, "'$&") : 'Removed by staff');
+    setMasterValue(master, r.row, map, 'Text Consent Recorded By', staff.email);
+  });
+  if (typeof READ_MEMO !== 'undefined' && READ_MEMO) Object.keys(READ_MEMO).forEach(k => delete READ_MEMO[k]);
+  logStaffChange(ss, staff, consent ? 'Recorded texting consent' : 'Removed texting consent', id, 'Text Consent',
+    cleanValue(record.values['Text Consent']), consent ? 'Yes: ' + source : 'No');
+
+  return { student: studentDetail(ss, id) };
 }

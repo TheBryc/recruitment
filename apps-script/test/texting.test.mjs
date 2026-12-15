@@ -310,3 +310,64 @@ test('reactions and STOP do not count as needing a reply', () => {
   assert.equal(out.conversations.find(c => c.phone === '2255550123').needsReply, false);
   assert.equal(out.conversations.find(c => c.phone === '2255550199').needsReply, true);
 });
+
+test('staff can add a prospect with only a first name; nothing else is required', () => {
+  const out = ana('addProspect', {fields: {'Student First Name': 'Riley'}});
+  assert.equal(out.ok, true, out.error);
+  assert.match(out.brycId, /^PY/);
+  assert.equal(out.student.first, 'Riley');
+  const raw = sheets.INQUIRIES_RAW.rows;
+  assert.equal(raw[raw.length - 1][raw[0].indexOf('Entered By')], 'ana@thebryc.org');
+  assert.notEqual(master('Text Consent'), 'Yes', 'no consent unless staff record it');
+  assert.match(ana('addProspect', {fields: {'Student Last Name': 'Only'}}).error, /first name/);
+});
+
+test('a manual prospect with recorded consent can be texted; consent needs how and a phone', () => {
+  connect();
+  const bad = ana('addProspect', {fields: {'Student First Name': 'Sam'}, consent: {agreed: true, how: 'Paper sign-up sheet'}});
+  assert.match(bad.error, /phone number/);
+  assert.match(ana('addProspect', {fields: {'Student First Name': 'Sam', 'Guardian Phone': '2255550177'}, consent: {agreed: true}}).error, /how the family agreed/);
+  const out = ana('addProspect', {fields: {'Student First Name': 'Sam', 'Student Last Name': 'Tate', School: 'Thrive Academy', 'Guardian First Name': 'Lou', 'Guardian Phone': '2255550177'},
+    notes: 'Met at the Thrive lunch visit.', consent: {agreed: true, how: 'Paper sign-up sheet', note: 'Thrive lunch visit 12/15'}});
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.student.texting.consent.agreed, true);
+  assert.equal(out.student.texting.consent.source, 'Paper sign-up sheet: Thrive lunch visit 12/15');
+  assert.equal(out.student.texting.consent.by, 'Ana S.');
+  assert.equal(master('RAM Notes'), 'Met at the Thrive lunch visit.');
+  assert.equal(master('Added By'), 'ana@thebryc.org');
+  const sent = ana('textPhone', {phone: '2255550177', message: 'Hi Lou, this is BRYC.'});
+  assert.equal(sent.ok, true, sent.error);
+  assert.equal(sent.sent, 1);
+});
+
+test('staff can record and remove texting consent on a record', () => {
+  connect();
+  const id = applicant();   // applied without checking the box
+  assert.match(ana('sendText', {brycId: id, to: ['2255550123'], message: 'Hi'}).error, /no texting consent/i);
+  const on = ana('setTextConsent', {brycId: id, consent: {agreed: true, how: 'Phone call (verbal)', note: 'Called 12/15'}});
+  assert.equal(on.ok, true, on.error);
+  assert.equal(master('Text Consent'), 'Yes');
+  assert.equal(master('Text Consent Recorded By'), 'ana@thebryc.org');
+  assert.equal(ana('sendText', {brycId: id, to: ['2255550123'], message: 'Hi'}).ok, true);
+  const off = ana('setTextConsent', {brycId: id, consent: {agreed: false}});
+  assert.equal(off.ok, true, off.error);
+  assert.equal(master('Text Consent'), 'No');
+  assert.match(ana('sendText', {brycId: id, to: ['2255550123'], message: 'Hi'}).error, /no texting consent/i);
+  assert.match(ana('setTextConsent', {brycId: id, consent: {agreed: true, how: 'Other (explain in the note)'}}).error, /note/);
+});
+
+test('the online forms record where consent came from', () => {
+  applicant({'Text Consent': 'Yes'});
+  assert.equal(master('Text Consent Source'), 'Application checkbox');
+  assert.equal(master('Text Consent Recorded By'), 'Family (online form)');
+});
+
+test('removing consent also clears a household-form yes', () => {
+  connect();
+  const id = applicant();
+  call({action: 'saveHousehold', idToken: token('uid-casey', 'casey@example.com'), fields: {'Guardian First Name': 'Casey', 'Guardian Last Name': 'Sample', 'Guardian Relationship': 'Aunt',
+    'Guardian Phone': '(225) 555-0123', 'Guardian Email': 'casey@example.com', 'Street Address': '123 Main St', 'City': 'Baton Rouge', 'State': 'LA', 'ZIP Code': '70802', 'Text Consent': 'Yes'}});
+  assert.equal(ana('student', {brycId: id}).student.texting.consent.agreed, true);
+  ana('setTextConsent', {brycId: id, consent: {agreed: false}});
+  assert.equal(ana('student', {brycId: id}).student.texting.consent.agreed, false);
+});

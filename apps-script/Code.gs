@@ -55,7 +55,7 @@ const CONFIG = {
     'Last Activity', 'Match Status', 'RAM Notes', 'Data Authority Rank',
     'Household ID', 'Decision Released', 'Family Notified', 'Income Request Sent',
     'Guardian 2 Name', 'Guardian 2 Relationship', 'Guardian 2 Phone', 'Guardian 2 Email', 'Guardian 2 Address',
-    'Text Consent', 'Text Consent Date'
+    'Text Consent', 'Text Consent Date', 'Text Consent Source', 'Text Consent Recorded By'
   ],
 
   // Next Action values the script sets. Anything else in that column
@@ -485,7 +485,9 @@ function processResponseRow(ss, sourceSheet, responseRow) {
   const response = getResponseObject(sourceSheet, responseRow);
   const identity = extractIdentity(response);
 
-  if (!identity.firstName || !identity.lastName) {
+  // Staff entering a prospect by hand may only have a first name.
+  const manual = !isBlank(pick(response, ['Entered By']));
+  if (!identity.firstName || (!identity.lastName && !manual)) {
     throw new Error(`Could not find Fellow first and last name on ${sheetName}.`);
   }
 
@@ -767,6 +769,10 @@ function upsertMasterRecord(ss, brycId, response, identity, formConfig, sourceLi
   if (formConfig.type !== 'referral' && normalizeText(pick(response, ['Text Consent'])) === 'yes') {
     setMasterValue(master, row, headerMap, 'Text Consent', 'Yes');
     setMasterValue(master, row, headerMap, 'Text Consent Date', timestamp);
+    // How they agreed: the form's checkbox, or what staff recorded on a manual entry.
+    setMasterValue(master, row, headerMap, 'Text Consent Source',
+      cleanValue(pick(response, ['Text Consent Source'])) || (formConfig.type === 'application' ? 'Application checkbox' : 'Get more info form checkbox'));
+    setMasterValue(master, row, headerMap, 'Text Consent Recorded By', cleanValue(pick(response, ['Entered By'])) || 'Family (online form)');
   }
 
   if (formConfig.type === 'referral') {

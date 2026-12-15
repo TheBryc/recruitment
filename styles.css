@@ -983,3 +983,16 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
   .tx-head-students{display:none}
   .tx-msg{max-width:86%}
 }
+
+/* Manual prospect entry and staff-recorded texting consent */
+.ws-form-head{font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:var(--pink-text);margin:14px 0 8px}
+.ws-consent-box{border:1px solid var(--line);border-radius:10px;padding:14px 14px 4px;margin:10px 0 14px;background:var(--surface)}
+.ws-consent-box legend{font-weight:800;font-size:.9rem;padding:0 6px}
+.ws-consent-box .ws-detail-muted{margin:0 0 12px}
+.ws-consent-how{margin-top:12px}
+.ws-consent{display:grid;gap:2px;border-radius:10px;padding:12px 14px;margin:0 0 14px;background:var(--surface);font-size:.88rem}
+.ws-consent.yes{background:#ecf8f0}
+.ws-consent.yes strong{color:#1c6b3a}
+.ws-consent span{color:var(--muted);font-size:.82rem}
+.ws-consent .workspace-text-button{justify-self:start;padding:0;margin-top:4px}
+.ws-consent-form{margin-bottom:14px}

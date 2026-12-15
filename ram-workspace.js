@@ -441,7 +441,7 @@ function jumpToStatus(status) {
 function cameIn(s) {
   const [who, role] = String(s.referredBy || '').split(', ');
   return [s.referral && `Referred${who ? ' by ' + esc(who) + (role ? ` (${esc(role)})` : '') : ''}<small>${esc(fmt(s.referral))}</small>`,
-    s.inquiry && `Get more info<small>${esc(fmt(s.inquiry))}</small>`].filter(Boolean).join('') || esc(s.source);
+    s.inquiry && `${s.addedBy ? 'Added by the team' : 'Get more info'}<small>${esc(fmt(s.inquiry))}</small>`].filter(Boolean).join('') || esc(s.source);
 }
 
 function renderProspects() {
@@ -629,6 +629,48 @@ function openAddSchool() {
   });
 }
 
+function openAddProspect() {
+  current = {kind: 'new-prospect'};
+  const opts = (values, blank) => `<option value="">${esc(blank)}</option>${(values || []).map(v => `<option>${esc(v)}</option>`).join('')}`;
+  const schools = (data.schools || []).map(x => `<option value="${esc(x.name)}">`).join('');
+  openDrawer('NEW PROSPECT', `<h2>Add a prospect</h2><p class="ws-detail-muted">For students you met at a school visit, on a call, or on a sign-up sheet. Fill in what you have. Only the student's first name is needed. They show up in Prospects &amp; Referrals right away.</p>
+    <form class="ws-form" id="ws-prospect-form" novalidate>
+      <h3 class="ws-form-head">Student</h3>
+      <div class="ws-form-grid"><label>First name<input name="Student First Name" maxlength="80" autocomplete="off"></label><label>Last name<input name="Student Last Name" maxlength="80" autocomplete="off"></label></div>
+      <div class="ws-form-grid"><label>School<input name="School" list="ws-prospect-schools" maxlength="150" autocomplete="off"></label><label>Current grade<select name="Current Grade">${opts((data.lists.grades || []).map(g => g + ' grade'), 'Not sure')}</select></label></div>
+      <datalist id="ws-prospect-schools">${schools}</datalist>
+      <div class="ws-form-grid"><label>Student cell<input name="Student Phone" type="tel" maxlength="20" placeholder="(225) 555-0123"></label><label>Student email<input name="Student Email" type="email" maxlength="254"></label></div>
+      <h3 class="ws-form-head">Parent/guardian</h3>
+      <div class="ws-form-grid"><label>First name<input name="Guardian First Name" maxlength="80" autocomplete="off"></label><label>Last name<input name="Guardian Last Name" maxlength="80" autocomplete="off"></label></div>
+      <div class="ws-form-grid"><label>Relationship<select name="Guardian Relationship">${opts(['Mother', 'Father', 'Grandmother', 'Grandfather', 'Aunt', 'Uncle', 'Older sibling', 'Foster parent', 'Legal guardian', 'Other'], 'Not sure')}</select></label><label>Cell<input name="Guardian Phone" type="tel" maxlength="20" placeholder="(225) 555-0123"></label></div>
+      <label>Email<input name="Guardian Email" type="email" maxlength="254"></label>
+      <h3 class="ws-form-head">How they came in</h3>
+      <label>How did they first hear about BRYC?<select name="How did you first hear about BRYC?">${opts(data.lists.heardAbout, 'Not sure')}</select></label>
+      <label>Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Where you met them, what they asked about"></textarea></label>
+      ${consentFields('Texting')}
+      <button class="btn btn-primary" type="submit">Add prospect</button><p class="ws-form-msg" role="status"></p></form>`);
+  const form = $('#ws-prospect-form');
+  wireConsentFields(form);
+  form.elements['Student First Name'].focus();
+  form.addEventListener('input', () => { form.dataset.touched = '1'; form.querySelector('.ws-form-msg').textContent = ''; });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = form.querySelector('.ws-form-msg'), b = form.querySelector('[type="submit"]'), fields = {};
+    [...form.elements].forEach(el => { if (el.name && !el.name.startsWith('consent') && el.name !== 'notes') fields[el.name] = el.value.trim(); });
+    const consent = consentValue(form);
+    if (!fields['Student First Name']) { msg.textContent = "Please enter at least the student's first name."; form.elements['Student First Name'].focus(); return; }
+    if (consent.agreed && !consent.how) { msg.textContent = 'Please choose how the family agreed to texts.'; form.elements.consentHow.focus(); return; }
+    if (consent.agreed && !fields['Student Phone'] && !fields['Guardian Phone']) { msg.textContent = 'Add a phone number to record that the family agreed to texts.'; return; }
+    b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+    try {
+      const out = await api('addProspect', {fields, notes: form.elements.notes.value.trim(), consent});
+      feedback(`${[fields['Student First Name'], fields['Student Last Name']].filter(Boolean).join(' ')} was added.`);
+      if (out.student) renderStudent(out.student);
+      refresh(true); loadTexts(true);
+    } catch (err) { msg.textContent = err.message; b.disabled = false; }
+  });
+}
+
 /* ---------- detail drawer ---------- */
 
 function openDrawer(kind, html) {
@@ -742,6 +784,38 @@ const when = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d
 function textsSection(s) {
   const t = s.texting;
   if (!t) return '';
+  return textsSectionBody(s, t).replace('<h3>Texts</h3>', '<h3>Texts</h3>' + consentBlock(t));
+}
+
+// Who agreed to texts and how, with a way for staff to record or remove it.
+function consentBlock(t) {
+  const c = t.consent || {};
+  const when = c.date ? fmt(c.date) : '';
+  const status = c.agreed
+    ? `<p class="ws-consent yes"><strong>✓ Agreed to texts</strong><span>${esc([c.source || 'Online form', c.by && 'recorded by ' + c.by, when].filter(Boolean).join(' · '))}</span>
+        <button class="workspace-text-button" id="ws-consent-remove" type="button">Remove consent</button></p>`
+    : `<p class="ws-consent"><strong>No texting consent on file</strong><span>${c.source === 'Removed by staff' ? esc(['Removed', c.by && 'by ' + c.by].filter(Boolean).join(' ')) : 'They didn\'t check the texting box on a form.'}</span>
+        <button class="workspace-text-button" id="ws-consent-edit" type="button">Record consent</button></p>`;
+  return status + `<form class="ws-form ws-consent-form" id="ws-consent-form" hidden>${consentFields('Record that this family agreed to texts')}
+      <button class="btn btn-primary" type="submit">Save consent</button><p class="ws-form-msg" role="status"></p></form>`;
+}
+
+// The consent questions, shared by Add a prospect and a student's record.
+function consentFields(lead) {
+  const how = (data.lists.consentSources || []).map(v => `<option>${esc(v)}</option>`).join('');
+  return `<fieldset class="ws-consent-box"><legend>${esc(lead)}</legend>
+    <p class="ws-detail-muted">Only record consent when the student or parent/guardian told you yes. Keep the sign-up sheet, or note the date of the call. It covers every phone number in the household.</p>
+    <label class="ws-check"><input name="consentAgreed" type="checkbox"> The family agreed to get texts from BRYC</label>
+    <div class="ws-consent-how" hidden><label>How did they agree?<select name="consentHow"><option value="">Choose one</option>${how}</select></label>
+    <label>Note <span class="optional">(where, when, or who)</span><input name="consentNote" maxlength="300" placeholder="e.g. Thrive lunch visit sign-up sheet, 12/15"></label></div></fieldset>`;
+}
+function wireConsentFields(form) {
+  const box = form.elements.consentAgreed, more = form.querySelector('.ws-consent-how');
+  box.addEventListener('change', () => { more.hidden = !box.checked; });
+}
+const consentValue = form => ({agreed: form.elements.consentAgreed.checked, how: form.elements.consentHow.value, note: form.elements.consentNote.value.trim()});
+
+function textsSectionBody(s, t) {
   const phones = t.recipients.filter(r => r.phone);
   const links = phones.length ? `<p class="tx-open-links">Open in Texts: ${phones.map(r => `<button class="workspace-text-button" data-tx-open="${esc(r.phone)}" type="button">${esc(r.who.split(',')[0])}</button>`).join(' · ')}</p>` : '';
   const thread = (t.messages.length ? `<div class="tx-thread tx-thread-compact">${bubbles(t.messages.map(m => Object.assign({}, m, {label: m.who})))}</div>`
@@ -759,12 +833,31 @@ function textsSection(s) {
       ${t.quiet ? '<p class="ws-detail-warning">Texts can only go out between 8 am and 8 pm Central time.</p>' : ''}
       <button class="btn btn-primary" id="ws-text-send" type="submit" ${t.quiet ? 'disabled' : ''}>Send text</button>
       <p class="ws-form-msg" id="ws-text-msg" role="status"></p>`
-      : '<p class="ws-detail-muted">No one in this household can be texted. Families agree to texts by checking the texting box on the Get more info form, the application, or a form in their portal. Referred families need to fill out one of those first.</p>'}
+      : '<p class="ws-detail-muted">No one in this household can be texted. Families agree to texts by checking the texting box on a form, or you can record that they agreed above.</p>'}
     </form>
     ${thread}`;
 }
 
 function wireTexts(s) {
+  const cf = $('#ws-consent-form');
+  if (cf) {
+    wireConsentFields(cf);
+    $('#ws-consent-edit')?.addEventListener('click', () => { cf.hidden = false; cf.elements.consentAgreed.checked = true; cf.querySelector('.ws-consent-how').hidden = false; cf.elements.consentHow.focus(); });
+    cf.addEventListener('submit', async e => {
+      e.preventDefault();
+      const msg = cf.querySelector('.ws-form-msg'), b = cf.querySelector('[type="submit"]'), consent = consentValue(cf);
+      if (!consent.agreed) { cf.hidden = true; return; }
+      if (!consent.how) { msg.textContent = 'Please choose how the family agreed.'; return; }
+      b.disabled = true; msg.textContent = 'Saving to RAM HQ…';
+      try { const out = await api('setTextConsent', {brycId: s.id, consent}); renderStudent(out.student); feedback('Texting consent recorded.'); loadTexts(true); }
+      catch (err) { msg.textContent = err.message; b.disabled = false; }
+    });
+    $('#ws-consent-remove')?.addEventListener('click', async () => {
+      if (!confirm(`Remove texting consent for ${nameOf(s)}'s household? No one in it can be texted until they agree again.`)) return;
+      try { const out = await api('setTextConsent', {brycId: s.id, consent: {agreed: false}}); renderStudent(out.student); feedback('Texting consent removed.'); loadTexts(true); }
+      catch (err) { feedback(err.message, true); }
+    });
+  }
   const compact = $('#workspace-detail-content .tx-thread-compact'); if (compact) compact.scrollTop = compact.scrollHeight;
   const form = $('#ws-text-form'), body = $('#ws-text-body');
   if (!form || !body) return;
@@ -1067,7 +1160,7 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],[data-sub],#ws-bulk-apply,#ws-bulk-decide,#ws-bulk-release,#ws-bulk-clear,#ws-funnel-all,#ws-funnel-toggle,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
+  const t = e.target.closest('[data-open-student],[data-open-school],[data-done-student],[data-done-school],[data-jump-status],[data-funnel-campus],[data-funnel-grade],[data-sub],#ws-add-prospect,#ws-bulk-apply,#ws-bulk-decide,#ws-bulk-release,#ws-bulk-clear,#ws-funnel-all,#ws-funnel-toggle,#ws-add-school,#ws-edit-goals,#ws-goals-cancel');
   if (!t || !t.closest('#staff') || !data) return;
   if (t.dataset.sub) applySubnav(t.dataset.sub, t.dataset.value);
   else if (t.id === 'ws-bulk-apply') applyBulk('status');
@@ -1078,6 +1171,7 @@ document.addEventListener('click', e => {
   else if (t.dataset.funnelGrade) { funnelGrade = funnelGrade === t.dataset.funnelGrade ? '' : t.dataset.funnelGrade; renderGoals(); }
   else if (t.id === 'ws-funnel-all') { funnelGrade = ''; renderGoals(); }
   else if (t.id === 'ws-add-school') openAddSchool();
+  else if (t.id === 'ws-add-prospect') openAddProspect();
   else if (t.id === 'ws-edit-goals') { editingGoals = true; setFunnelCollapsed(false); renderGoals(); }
   else if (t.id === 'ws-funnel-toggle') { setFunnelCollapsed(!funnelCollapsed); renderGoals(); $('#ws-funnel-toggle')?.focus(); }
   else if (t.id === 'ws-goals-cancel') { editingGoals = false; renderGoals(); }
