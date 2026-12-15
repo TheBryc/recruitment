@@ -244,3 +244,69 @@ test('no welcome text without consent or after STOP', () => {
   applicant({'Text Consent': 'Yes'});
   assert.deepEqual(log(true).map(r => r.Phone), ['2255550199'], 'only the student, not the number that replied STOP');
 });
+
+test('the Texts inbox lists one conversation per number, newest first, replies flagged', () => {
+  connect();
+  const id = applicant({'Text Consent': 'Yes'});
+  const sent = ana('sendText', {brycId: id, to: ['2255550123'], message: 'Hi Casey, this is BRYC.'});
+  assert.equal(sent.ok, true, sent.error);
+  reply('2255550123', 'Thanks! What time is the interview?');
+  const out = ana('texts');
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.texting.ready, true);
+  const casey = out.conversations.find(c => c.phone === '2255550123');
+  assert.equal(casey.name, 'Casey Sample');
+  assert.equal(casey.preview, 'Thanks! What time is the interview?');
+  assert.equal(casey.needsReply, true, 'last message is from the family');
+  assert.deepEqual(casey.students.map(s => s.id), [id]);
+  assert.equal(casey.canText, true);
+  assert.equal(out.conversations[0].phone, '2255550123', 'newest first');
+  assert.ok(out.contacts.some(c => c.phone === '2255550199'), 'everyone with consent can be started');
+});
+
+test('a conversation thread shows every text for that number, with staff names', () => {
+  connect();
+  const id = applicant({'Text Consent': 'Yes'});
+  ana('sendText', {brycId: id, to: ['2255550123'], message: 'Hi Casey!'});
+  reply('2255550123', 'Hello!');
+  const out = ana('textThread', {phone: '(225) 555-0123'});
+  assert.equal(out.ok, true, out.error);
+  const mine = out.messages.filter(m => !m.automatic);
+  assert.deepEqual(mine.map(m => [m.direction, m.message]), [['Sent', 'Hi Casey!'], ['Received', 'Hello!']]);
+  assert.equal(mine[0].staff, 'Ana S.');
+  assert.ok(out.messages.some(m => m.automatic && m.staff === 'Automatic welcome text'), 'the welcome text is labeled');
+  assert.equal(out.conversation.display, '(225) 555-0123');
+});
+
+test('texting a number from the inbox follows the same rules', () => {
+  connect();
+  applicant({'Text Consent': 'Yes'});
+  const out = ana('textPhone', {phone: '2255550123', message: 'Interview is Tuesday at 4.'});
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.sent, 1);
+  assert.equal(out.messages[out.messages.length - 1].message, 'Interview is Tuesday at 4.');
+  assert.equal(log().pop().Staff, 'ana@thebryc.org');
+  assert.match(ana('textPhone', {phone: '2255550888', message: 'Hi'}).error, /not on master/i, 'a stranger number is refused');
+  reply('2255550123', 'STOP', 'SM' + 'd'.repeat(32));
+  assert.match(ana('textPhone', {phone: '2255550123', message: 'Hi'}).error, /replied stop/i);
+  setClock('2027-03-01T21:00:00-06:00');
+  assert.match(ana('textPhone', {phone: '2255550199', message: 'Hi'}).error, /8 am and 8 pm/);
+});
+
+test('no consent, no texting from the inbox', () => {
+  connect();
+  applicant();
+  assert.match(ana('textPhone', {phone: '2255550123', message: 'Hi'}).error, /no texting consent/i);
+  assert.ok(!ana('texts').contacts.length, 'nobody to start a conversation with');
+});
+
+test('reactions and STOP do not count as needing a reply', () => {
+  connect();
+  const id = applicant({'Text Consent': 'Yes'});
+  ana('sendText', {brycId: id, to: ['2255550123', '2255550199'], message: 'Hi!'});
+  reply('2255550123', 'Loved “Hi!”');
+  reply('2255550199', 'Can we talk tomorrow?', 'SM' + 'e'.repeat(32));
+  const out = ana('texts');
+  assert.equal(out.conversations.find(c => c.phone === '2255550123').needsReply, false);
+  assert.equal(out.conversations.find(c => c.phone === '2255550199').needsReply, true);
+});
