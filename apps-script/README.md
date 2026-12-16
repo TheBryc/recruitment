@@ -108,7 +108,9 @@ Unsubmitted applications are kept until **July 31 of the school year they are fo
      "https://www.googleapis.com/auth/script.send_mail",
      "https://www.googleapis.com/auth/script.scriptapp",
      "https://www.googleapis.com/auth/script.container.ui",
-     "https://www.googleapis.com/auth/datastore"
+     "https://www.googleapis.com/auth/datastore",
+     "https://www.googleapis.com/auth/documents",
+     "https://www.googleapis.com/auth/presentations"
    ],
    ```
 
@@ -263,9 +265,10 @@ The RAM Workspace's **Planning** page is the season plan: **This week** (each pe
 ### Season plan setup (one time, about 5 minutes)
 
 1. **Add `Planning.gs`** (**+ → Script**, name it `Planning`) and paste in the file. Paste the new `Staff.gs` too.
-2. **Add two Script Properties** (**Project Settings → Script properties**): `PLAN_DOC_ID` and `PLAN_DECK_ID`. Each is the long ID in the file's link, between `/d/` and `/edit`.
-3. **Run `setupPlanning`** from the editor (pick it in the function list, then **Run**). Google asks to allow access to Docs and Slides the first time; allow it. The log says how many pieces of the plan it read and lists anything it couldn't match.
-4. **Deploy a new version** (**Deploy → Manage deployments → Edit → New version**).
+2. **Add the permissions.** In `appsscript.json`, add `"https://www.googleapis.com/auth/documents"` and `"https://www.googleapis.com/auth/presentations"` to `oauthScopes` (see step 5 of [Portal setup](#portal-setup-one-time)). Without them, `setupPlanning` stops with *Specified permissions are not sufficient to call DocumentApp.openById*.
+3. **Add two Script Properties** (**Project Settings → Script properties**): `PLAN_DOC_ID` and `PLAN_DECK_ID`. Each is the long ID in the file's link, between `/d/` and `/edit`.
+4. **Run `setupPlanning`** from the editor (pick it in the function list, then **Run**). Google asks to allow access to Docs and Slides the first time; allow it. The log says how many pieces of the plan it read and lists anything it couldn't match.
+5. **Deploy a new version** (**Deploy → Manage deployments → Edit → New version**).
 
 ## Tests
 
