@@ -1,6 +1,6 @@
 # RAM HQ script
 
-`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the team side of the site (see [RAM Workspace](#ram-workspace-team)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)). `Texting.gs` lets the team text families through Twilio (see [Texting](#texting-twilio)).
+`Code.gs` and `Portal.gs` are the Apps Script attached to **PY28 RAM HQ**. `Code.gs` receives submissions from the admissions site (referral, interest form, application), gives each student a BRYC ID, and keeps MASTER up to date. `Portal.gs` runs the family portal: accounts, households, saved drafts, status, decision release, emails, and follow-up forms. `Staff.gs` runs the RAM Workspace, the team side of the site (see [RAM Workspace](#ram-workspace-team)). `Firebase.gs` keeps a copy of what the portal and workspace show in Firebase, so they open instantly (see [Fast loading](#fast-loading-firebase-copy)). `Texting.gs` lets the team text families through Twilio (see [Texting](#texting-twilio)). `Planning.gs` keeps the season plan the team edits on the site in step with the plan doc and slide deck (see [Season plan](#season-plan-planning)).
 
 ## What it does
 
@@ -18,7 +18,7 @@ The public forms can only add submissions. The portal returns data only to a sig
 ## Install or update (about 15 minutes)
 
 1. **Upload folder.** In BRYC's Google Drive, create a folder such as `PY28 Application Uploads`. Share it only with admissions staff. Open it and copy the ID from the address bar (the part after `/folders/`).
-2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has five files: `Code.gs`, `Portal.gs`, `Staff.gs`, `Firebase.gs`, and `Texting.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal`, `Staff`, `Firebase`, or `Texting` (Apps Script adds the `.gs`).
+2. **Paste the scripts.** Open PY28 RAM HQ and go to **Extensions → Apps Script**. The project has six files: `Code.gs`, `Portal.gs`, `Staff.gs`, `Firebase.gs`, `Texting.gs`, and `Planning.gs`. For each one, replace everything in its tab with the file's contents and click **Save**. To add a file the first time, click **+ → Script** and name it `Portal`, `Staff`, `Firebase`, `Texting`, or `Planning` (Apps Script adds the `.gs`).
 3. **Set the folder.** In Apps Script, open **Project Settings** (gear icon). Under **Script Properties**, add `UPLOAD_FOLDER_ID` with the folder ID from step 1.
 4. **Deploy.** Click **Deploy → New deployment**, choose **Web app**, and set:
    - Execute as: **Me (forrest@thebryc.org)**
@@ -250,9 +250,26 @@ The team can text a student's household from their record in the RAM Workspace. 
 
 **How replies are checked.** Twilio sends each reply to the private address. RAM HQ then reads that message back from Twilio with BRYC's own Account SID and Auth Token before saving it, so a forged request can't add a message. Twilio's own STOP handling (Messaging Service → **Opt-Out Management**) stays on; RAM HQ follows the same keywords.
 
+## Season plan (Planning)
+
+The RAM Workspace's **Planning** page is the season plan: **This week** (each person's tasks, with a box to check off, and the next checkpoint), **Weekly plan** (every week, December through June), and **Strategy** (targets, key dates, roles, school visits, contact card data, the site checklist, month by month, the weekly check-in, open decisions). Any active team member can edit. Click any text, change it, and **Save**.
+
+**Where edits go.** RAM HQ keeps the plan on the **PLAN** tab, one row per piece of text. Each save is also written into the **plan doc** (the same table cell or bullet) and, where the same words are on a slide, into the **slide deck**. When the slide has a shorter version than the doc (for example "100%" on the slide and "100% of goal" in the doc), the editor shows a second box, **On the slide**. Key dates, role titles, and the January 8 checklist are only on the slides, so editing them changes only the deck. Checked-off tasks are kept on **PLAN_DONE** and don't change the doc.
+
+**Edit on the site, not in the files.** Before writing, RAM HQ checks that the doc or slide still says what the site last saw. If someone changed it by hand, the edit is saved on the site only and the workspace says so. To start over from the files, run `reimportPlanning` (this replaces PLAN; checkmarks stay).
+
+**Adding rows.** The site edits what's already in the plan. To add a week, a bullet, or a key date, add it in the doc (or deck) and run `reimportPlanning`.
+
+### Season plan setup (one time, about 5 minutes)
+
+1. **Add `Planning.gs`** (**+ → Script**, name it `Planning`) and paste in the file. Paste the new `Staff.gs` too.
+2. **Add two Script Properties** (**Project Settings → Script properties**): `PLAN_DOC_ID` and `PLAN_DECK_ID`. Each is the long ID in the file's link, between `/d/` and `/edit`.
+3. **Run `setupPlanning`** from the editor (pick it in the function list, then **Run**). Google asks to allow access to Docs and Slides the first time; allow it. The log says how many pieces of the plan it read and lists anything it couldn't match.
+4. **Deploy a new version** (**Deploy → Manage deployments → Edit → New version**).
+
 ## Tests
 
-`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, `test/staff.test.mjs`, `test/firebase.test.mjs`, and `test/texting.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers (Firestore and Twilio are faked too):
+`test/code.test.mjs`, `test/portal.test.mjs`, `test/student.test.mjs`, `test/staff.test.mjs`, `test/firebase.test.mjs`, `test/texting.test.mjs`, and `test/planning.test.mjs` run the scripts against an in-memory copy of RAM HQ's headers (Firestore, Twilio, and the plan doc and deck are faked too):
 
 ```
 cd apps-script/test && node --test

@@ -4,7 +4,7 @@ The BRYC admissions site at [thebryc.github.io/recruitment](https://thebryc.gith
 
 - **Public site** (`index.html`, `styles.css`, `script.js`): home page, FAQs, Get more info, Refer a student, and the application.
 - **Family portal** (`portal.js`): household accounts, applications (started by a parent/guardian or by a student), status, decisions, and follow-up forms.
-- **RAM Workspace** (`firebase-integration.js`, `ram-workspace.js`, at `#staff`): the team's view of RAM HQ. It covers recruitment goals, prospects and referrals, applications, decisions, Fellows, follow-ups, and school partnerships. Staff can also text a student's household through Twilio ([setup](apps-script/README.md#texting-twilio)).
+- **RAM Workspace** (`firebase-integration.js`, `ram-workspace.js`, at `#staff`): the team's view of RAM HQ. It covers recruitment goals, prospects and referrals, applications, decisions, Fellows, follow-ups, and school partnerships. Staff can also text a student's household through Twilio ([setup](apps-script/README.md#texting-twilio)) and edit the season plan on the Planning page, which keeps the plan doc and slides up to date ([setup](apps-script/README.md#season-plan-planning)).
 
 Everything is stored in **PY28 RAM HQ** (a Google Sheet) through its Apps Script web app. The scripts, and how to install and update them, are in [`apps-script/`](apps-script/README.md). `portal-config.js` holds the web app URL.
 

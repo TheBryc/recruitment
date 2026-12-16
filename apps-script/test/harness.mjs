@@ -48,6 +48,7 @@ export class Range {
   getDisplayValues() { return this.grid(v => v instanceof Date ? v.toISOString() : String(v ?? '')); }
   getValue() { return this.s.cell(this.r, this.c); }
   setValue(v) { this.s.set(this.r, this.c, v); return this; }
+  clearContent() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.s.set(this.r + i, this.c + j, ''); return this; }
   setValues(vals) { vals.forEach((row, i) => row.forEach((v, j) => this.s.set(this.r + i, this.c + j, v))); return this; }
   // Formulas are kept apart from values. copyTo moves row-relative references ($A2 -> $A95).
   getFormula() { return this.s.formulas[this.r + ',' + this.c] || ''; }
@@ -152,7 +153,7 @@ export function createEnv() {
     MailApp: { getRemainingDailyQuota: () => 100, sendEmail: m => mails.push(m) }
   };
   vm.createContext(ctx);
-  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs', '../Texting.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
+  for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs', '../Texting.gs', '../Planning.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
   // Tests run on March 1, 2027 unless they set another day with PORTAL.clock.
   vm.runInContext("PORTAL.clock = '2027-03-01T12:00:00-06:00'", ctx);
   return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache, books, twilio,

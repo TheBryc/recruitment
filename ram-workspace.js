@@ -7,6 +7,7 @@
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null, editingGoals = false;
+let plan = null, planView = 'week', planEditing = null, planLoading = false;   // the season plan (Planning.gs)
 
 const PAGES = {
   overview: ['Recruitment Overview', 'Progress toward this year\'s goals, where every Fellow and prospective student stands, and what needs attention.'],
@@ -15,7 +16,8 @@ const PAGES = {
   fellows: ['Fellows', 'New Fellows who finished onboarding.'],
   followups: ['Follow-ups', 'Next steps for prospective students, Fellows, and schools.'],
   schools: ['School Partnerships', 'Contacts, visits, and follow-ups for every school.'],
-  texts: ['Texts', 'Every text conversation with families, one per phone number. Replies from families show up here.']
+  texts: ['Texts', 'Every text conversation with families, one per phone number. Replies from families show up here.'],
+  planning: ['Season Plan', 'The PY28 recruitment plan: this week\'s tasks, the week-by-week plan, and the strategy. Edits here update the plan doc and slides.']
 };
 const FELLOW_STATUSES = ['Matriculating', 'RAM Complete'];
 
@@ -47,6 +49,7 @@ function navigate(page) {
   feedback(''); window.scrollTo({top: 0, behavior: 'instant'});
   $('#staff').classList.toggle('texts-mode', page === 'texts');
   if (page === 'texts') openTexts();
+  if (page === 'planning') openPlanning();
 }
 
 // Sidebar sub-menus: Overview by recruitment year, Applications and Fellows by
@@ -63,6 +66,7 @@ function renderSubnav() {
   fill('applications', items('app-grade', $('#application-grade').value, byGrade));
   fill('fellows', items('fellow-grade', $('#fellow-grade').value, byGrade));
   fill('followups', items('task-status', $('#task-status').value, [['open', 'Open'], ['Needs follow-up', 'Needs follow-up'], ['In progress', 'In progress'], ['Complete', 'Complete']]));
+  fill('planning', items('plan-view', planView, [['week', 'This week'], ['weekly', 'Weekly plan'], ['strategy', 'Strategy']]));
 }
 
 function applySubnav(key, value) {
@@ -70,6 +74,7 @@ function applySubnav(key, value) {
   else if (key === 'app-grade') { $('#application-grade').value = value; navigate('applications'); renderApplications(); }
   else if (key === 'fellow-grade') { $('#fellow-grade').value = value; navigate('fellows'); renderFellows(); }
   else if (key === 'task-status') { $('#task-status').value = value; navigate('followups'); renderFollowUps(); }
+  else if (key === 'plan-view') { planView = value; navigate('planning'); renderPlanning(); }
   renderSubnav();
 }
 $$('[data-staff-tab]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.staffTab)));
@@ -102,7 +107,7 @@ function load(next, apiFn, opts = {}) {
 
 function reset() {
   txReset();
-  data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; closeDrawer();
+  data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; plan = null; planEditing = null; closeDrawer();
   ['#ws-goals', '#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#prospects-body', '#applications-body', '#fellows-body', '#workspace-tasks', '#schools-body']
     .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
 }
@@ -1091,6 +1096,223 @@ document.addEventListener('click', e => {
   ['#application-search', renderApplications], ['#application-status', renderApplications], ['#application-decision', renderApplications], ['#application-year', renderApplications], ['#application-grade', renderApplications],
   ['#task-search', renderFollowUps], ['#task-kind', renderFollowUps], ['#task-status', renderFollowUps], ['#schools-search', renderSchools], ['#schools-status', renderSchools], ['#schools-view', renderSchools]]
   .forEach(([s, fn]) => $(s)?.addEventListener('input', () => { if (data) { fn(); renderSubnav(); } }));
+
+
+/* ---------- season plan ---------- */
+
+// The plan lives on RAM HQ's PLAN tab (Planning.gs), read from the strategy doc and
+// slide deck. Every save here is written back into both, so nobody opens them.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+async function openPlanning(force) {
+  if (!api || planLoading || (plan && !force)) { renderPlanning(); return; }
+  planLoading = true; renderPlanning();
+  try { plan = (await api('plan')).plan; }
+  catch (e) { feedback(e.message, true); }
+  planLoading = false; renderPlanning();
+}
+
+// "Jan 4 · Kickoff" or "Dec 16–18" → that Monday, in this recruitment season.
+function weekStart(label) {
+  const m = String(label).match(/^([A-Z][a-z]{2})\w*\.? (\d{1,2})/);
+  const month = m ? MONTHS.indexOf(m[1]) : -1;
+  if (month < 0) return null;
+  const now = new Date(), season = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
+  return new Date(month >= 6 ? season : season + 1, month, Number(m[2]));
+}
+const dayStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+// The weekly action plan as months → weeks → each person's task.
+function planWeeks() {
+  const items = plan.items.filter(x => x.part === 'weekly'), months = [];
+  [...new Set(items.filter(x => x.table !== null).map(x => x.section))].forEach(section => {
+    const cells = items.filter(x => x.section === section && x.table !== null);
+    const head = cells.filter(x => x.row === 0).sort((a, b) => a.col - b.col);
+    const people = head.slice(1).map(h => h.text);
+    const rows = [...new Set(cells.filter(x => x.row > 0).map(x => x.row))].sort((a, b) => a - b).map(r => {
+      const row = cells.filter(x => x.row === r).sort((a, b) => a.col - b.col);
+      return {label: row[0], start: weekStart(row[0]?.text), tasks: row.slice(1).map((cell, i) => ({person: people[i] || '', cell}))};
+    });
+    const checkpoint = items.find(x => x.section === section && x.table === null && /^checkpoint/i.test(x.text));
+    months.push({section, people, rows, checkpoint});
+  });
+  return months;
+}
+
+function currentWeek(months) {
+  const all = months.flatMap(m => m.rows.map(r => Object.assign({month: m}, r))).filter(r => r.start).sort((a, b) => a.start - b.start);
+  const today = dayStart(new Date());
+  let i = all.findIndex((r, j) => r.start <= today && (!all[j + 1] || all[j + 1].start > today));
+  const upcoming = i < 0 && all.length && all[0].start > today;
+  if (i < 0) i = upcoming ? 0 : all.length - 1;
+  return {week: all[i], next: all[i + 1], upcoming, ended: !upcoming && all[i] && today - all[i].start > 13 * 864e5};
+}
+
+// The first checkpoint on or after today: "Checkpoint, Jan 29: 40+ visits booked."
+function nextCheckpoint(months) {
+  const today = dayStart(new Date());
+  return months.map(m => m.checkpoint).filter(Boolean).map(c => ({c, d: weekStart(c.text.replace(/^checkpoint,?\s*/i, ''))}))
+    .find(x => x.d && x.d >= today)?.c || null;
+}
+
+const isMe = name => { const me = String(data?.me?.name || '').split(/\s+/)[0].toLowerCase(); return !!me && String(name).toLowerCase().startsWith(me); };
+const edited = x => x.updatedBy && x.updatedBy !== 'Setup' && x.updatedBy !== 'Reimport' ? ` title="Last edited by ${esc(x.updatedBy)}${x.updated ? ' · ' + esc(fmt(x.updated)) : ''}"` : '';
+
+// A piece of the plan: its words (click to edit) or, while editing, the form.
+function planText(x, tag = 'span') {
+  if (planEditing === x.key) return planEditor(x);
+  if (x.kind === 'th') return `<${tag} class="plan-text">${esc(x.text)}</${tag}>`;
+  return `<${tag} class="plan-text plan-editable" data-plan-edit="${esc(x.key)}" role="button" tabindex="0"${edited(x)}>${esc(x.text) || '<em class="plan-empty">Add text</em>'}<span class="plan-pencil" aria-hidden="true"></span><span class="sr-only"> (edit)</span></${tag}>`;
+}
+
+function planEditor(x) {
+  const own = x.slides.map((s, i) => s.follows ? '' : `<label>On the slide<small>The slide has a shorter version.</small><textarea data-plan-slide="${i}" rows="${Math.min(5, Math.ceil(s.text.length / 70) + 1)}">${esc(s.text)}</textarea></label>`).join('');
+  const where = [x.inDoc ? 'the plan doc' : '', x.slides.length ? (x.slides.length > 1 ? 'the slides' : 'the slide') : ''].filter(Boolean).join(' and ');
+  const label = x.inDoc ? 'In the plan' : (x.label || 'On the slide');
+  return `<form class="plan-editor" data-plan-form="${esc(x.key)}">
+    <label>${esc(label)}<textarea data-plan-main rows="${Math.min(6, Math.ceil(x.text.length / 70) + 1)}" maxlength="1200">${esc(x.text)}</textarea></label>${own}
+    <div class="plan-editor-foot"><span>${where ? 'Updates ' + esc(where) + '.' : ''}</span><span><button class="ws-tool-button" data-plan-cancel type="button">Cancel</button><button class="btn btn-primary plan-save" type="submit">Save</button></span></div></form>`;
+}
+
+function renderPlanning() {
+  const box = $('#plan-body'); if (!box) return;
+  renderSubnav();
+  if (!plan) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state">${planLoading ? 'Loading the season plan…' : 'The season plan hasn\'t loaded yet.'}</div>`; return; }
+  if (!plan.ready) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state"><h3>The season plan isn't set up yet</h3><p>In RAM HQ's Apps Script, add the Script Properties PLAN_DOC_ID and PLAN_DECK_ID, then run <code>setupPlanning</code>.</p></div>`; return; }
+  const months = planWeeks();
+  box.innerHTML = planView === 'weekly' ? planWeekly(months) : planView === 'strategy' ? planStrategy() : planThisWeek(months);
+  const form = box.querySelector('[data-plan-form] textarea'); if (form) { form.focus(); form.setSelectionRange(form.value.length, form.value.length); }
+}
+
+const noTask = t => /^no tasks?\.?$/i.test(t.cell.text.trim());
+
+function taskCard(t, big) {
+  const done = plan.done[t.cell.key];
+  if (noTask(t)) return `<article class="plan-task off"><header><strong>${esc(t.person)}</strong></header>${planText(t.cell, 'p')}<span class="plan-off">Nothing this week</span></article>`;
+  return `<article class="plan-task${done ? ' done' : ''}${isMe(t.person) ? ' mine' : ''}">
+    <header><strong>${esc(t.person)}</strong>${isMe(t.person) ? '<span class="ws-badge pink">You</span>' : ''}</header>
+    ${planText(t.cell, 'p')}
+    <label class="plan-check"><input type="checkbox" data-plan-done="${esc(t.cell.key)}"${done ? ' checked' : ''}/> ${done ? `Done${done.by ? ' · ' + esc(done.by.split(' ')[0]) : ''}` : 'Mark done'}</label>
+  </article>`;
+}
+
+function planThisWeek(months) {
+  const {week, next, upcoming, ended} = currentWeek(months), cp = nextCheckpoint(months);
+  if (!week) return `<div class="panel workspace-panel plan-empty-state">The weekly plan has no weeks yet.</div>`;
+  const kicker = upcoming ? 'Coming up' : ended ? 'Last week of the plan' : 'This week';
+  const nextList = next ? `<section class="panel workspace-panel plan-next"><div class="workspace-subtitle">NEXT WEEK · ${esc(next.month.section.split(':')[0].toUpperCase())}</div><h3>${esc(next.label.text)}</h3>
+    <ul>${next.tasks.map(t => `<li><strong>${esc(t.person)}</strong><span>${esc(t.cell.text)}</span></li>`).join('')}</ul></section>` : '';
+  return `<section class="panel workspace-panel plan-week">
+      <div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(kicker.toUpperCase())} · ${esc(week.month.section.split(':')[0].toUpperCase())}</div><h3>${planText(week.label)}</h3></div></div>
+      <div class="plan-tasks">${week.tasks.map(t => taskCard(t, true)).join('')}</div>
+    </section>
+    ${cp ? `<section class="plan-checkpoint"><span class="plan-flag" aria-hidden="true"></span><div><div class="workspace-subtitle">NEXT CHECKPOINT</div>${planText(cp, 'p')}</div></section>` : ''}
+    ${nextList}`;
+}
+
+function planWeekly(months) {
+  const {week} = currentWeek(months);
+  return months.map(m => `<section class="panel workspace-panel plan-month">
+    <div class="workspace-panel-head"><div><div class="workspace-subtitle">WEEKLY PLAN</div><h3>${esc(m.section)}</h3></div></div>
+    <div class="workspace-table-wrap"><table class="workspace-table plan-grid"><thead><tr><th>Week</th>${m.people.map(p => `<th>${esc(p)}</th>`).join('')}</tr></thead>
+    <tbody>${m.rows.map(r => `<tr class="${week && week.label.key === r.label.key ? 'plan-now' : ''}"><th scope="row">${planText(r.label)}${week && week.label.key === r.label.key ? '<span class="ws-badge pink">This week</span>' : ''}</th>
+      ${r.tasks.map(t => { const done = plan.done[t.cell.key]; if (noTask(t)) return `<td><div class="plan-cell plan-off">${planText(t.cell)}</div></td>`; return `<td class="${done ? 'done' : ''}"><div class="plan-cell"><input type="checkbox" aria-label="${esc(t.person)}: done" data-plan-done="${esc(t.cell.key)}"${done ? ' checked' : ''}/>${planText(t.cell)}</div></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    ${m.checkpoint ? `<div class="plan-checkpoint inline"><span class="plan-flag" aria-hidden="true"></span>${planText(m.checkpoint, 'p')}</div>` : ''}
+  </section>`).join('') + planIntro('weekly');
+}
+
+function planIntro(part) {
+  const intro = plan.items.filter(x => x.part === part && x.section === 'Overview' && x.table === null);
+  return intro.length ? `<section class="panel workspace-panel plan-section plan-note">${intro.map(x => planText(x, 'p')).join('')}</section>` : '';
+}
+
+function planStrategy() {
+  const items = plan.items.filter(x => x.part === 'strategy');
+  const sections = [...new Set(items.map(x => x.section))];
+  return sections.map(name => {
+    const list = items.filter(x => x.section === name);
+    let html = '', bullets = [];
+    const flush = () => { if (bullets.length) { html += `<ul class="plan-bullets">${bullets.join('')}</ul>`; bullets = []; } };
+    const tables = [...new Set(list.filter(x => x.table !== null).map(x => x.table))];
+    const drawn = new Set();
+    list.filter(x => x.kind !== 'slide').forEach(x => {
+      if (x.table !== null) {
+        if (drawn.has(x.table)) return;
+        flush(); drawn.add(x.table);
+        const cells = list.filter(c => c.table === x.table), rows = [...new Set(cells.map(c => c.row))].sort((a, b) => a - b);
+        const at = (r, c) => cells.find(k => k.row === r && k.col === c);
+        const width = Math.max(...cells.map(c => c.col)) + 1;
+        html += `<div class="workspace-table-wrap"><table class="workspace-table plan-grid"><thead><tr>${Array.from({length: width}, (_, c) => `<th>${esc(at(0, c)?.text || '')}</th>`).join('')}</tr></thead><tbody>${
+          rows.filter(r => r > 0).map(r => `<tr>${Array.from({length: width}, (_, c) => { const k = at(r, c); return c === 0 ? `<th scope="row">${k ? planText(k) : ''}</th>` : `<td>${k ? planText(k) : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+      } else if (x.kind === 'bullet') bullets.push(`<li>${planText(x)}</li>`);
+      else { flush(); html += planText(x, 'p'); }
+    });
+    flush();
+    html += slideOnlyBlock(list.filter(x => x.kind === 'slide'), !!html);
+    return `<section class="panel workspace-panel plan-section"><div class="workspace-panel-head"><div><div class="workspace-subtitle">STRATEGY</div><h3>${esc(name === 'Overview' ? 'The season' : name)}</h3></div></div>${html}</section>`;
+  }).join('');
+}
+
+// Words that are only on the slides. Pairs ("Jan 4" + "Jan 4: what happens",
+// "Ambrose: title" + "Ambrose: role summary") read better side by side.
+function slideOnlyBlock(items, after) {
+  if (!items.length) return '';
+  const used = new Set(), parts = [];
+  const pairs = items.filter(x => /: what happens$/.test(x.label)).map(what => {
+    const date = items.find(x => x.label === what.label.replace(/: what happens$/, ''));
+    used.add(what.key); if (date) used.add(date.key);
+    return `<tr><th scope="row">${date ? planText(date) : ''}</th><td>${planText(what)}</td></tr>`;
+  });
+  if (pairs.length) parts.push(`<div class="workspace-table-wrap"><table class="workspace-table plan-grid plan-dates"><thead><tr><th>Date</th><th>What happens</th></tr></thead><tbody>${pairs.join('')}</tbody></table></div>`);
+  const people = items.filter(x => /: title$/.test(x.label)).map(title => {
+    const who = title.label.replace(/: title$/, ''), summary = items.find(x => x.label === who + ': role summary');
+    used.add(title.key); if (summary) used.add(summary.key);
+    return `<article class="plan-person"><strong>${esc(who)}</strong><div class="plan-person-title">${planText(title)}</div>${summary ? planText(summary, 'p') : ''}</article>`;
+  });
+  if (people.length) parts.push(`<div class="plan-people">${people.join('')}</div>`);
+  const rest = items.filter(x => !used.has(x.key));
+  if (rest.length) parts.push(`<dl>${rest.map(x => `<div><dt>${esc(x.label.replace(/^Cover: /, 'Cover slide: '))}</dt><dd>${planText(x)}</dd></div>`).join('')}</dl>`);
+  return `<div class="plan-slide-only${after ? '' : ' first'}">${after ? '<div class="workspace-subtitle">ON THE SLIDES</div>' : ''}${parts.join('')}</div>`;
+}
+
+function planItem(key) { return plan?.items.find(x => x.key === key); }
+
+async function savePlanEdit(form) {
+  const x = planItem(form.dataset.planForm); if (!x) return;
+  const text = form.querySelector('[data-plan-main]').value.trim();
+  const slides = x.slides.map((s, i) => s.follows ? null : (form.querySelector(`[data-plan-slide="${i}"]`)?.value.trim() ?? s.text));
+  if (text === x.text && slides.every((v, i) => v === null || v === x.slides[i].text)) { planEditing = null; renderPlanning(); return; }
+  const b = form.querySelector('.plan-save'); b.disabled = true; b.textContent = 'Saving…';
+  try {
+    const out = await api('savePlan', {key: x.key, text, slides, base: x.text});
+    plan = out.plan; planEditing = null; renderPlanning();
+    const both = x.inDoc && x.slides.length;
+    feedback(out.warnings?.length ? out.warnings.join(' ') : `Saved. ${both ? 'The plan doc and slides are' : x.inDoc ? 'The plan doc is' : 'The slides are'} updated.`, !!out.warnings?.length);
+  } catch (e) { b.disabled = false; b.textContent = 'Save'; feedback(e.message, true); }
+}
+
+const planBox = $('#staff-planning');
+if (planBox) {
+  planBox.addEventListener('click', e => {
+    const edit = e.target.closest('[data-plan-edit]');
+    if (edit && !e.target.closest('input')) { planEditing = edit.dataset.planEdit; renderPlanning(); return; }
+    if (e.target.closest('[data-plan-cancel]')) { planEditing = null; renderPlanning(); return; }
+    if (e.target.closest('[data-plan-reload]')) openPlanning(true);
+  });
+  planBox.addEventListener('keydown', e => {
+    const edit = e.target.closest('[data-plan-edit]');
+    if (edit && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); planEditing = edit.dataset.planEdit; renderPlanning(); }
+    if (e.key === 'Escape' && e.target.closest('[data-plan-form]')) { planEditing = null; renderPlanning(); }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.closest('[data-plan-form]')) { e.preventDefault(); savePlanEdit(e.target.closest('[data-plan-form]')); }
+  });
+  planBox.addEventListener('submit', e => { const f = e.target.closest('[data-plan-form]'); if (f) { e.preventDefault(); savePlanEdit(f); } });
+  planBox.addEventListener('change', async e => {
+    const box = e.target.closest('[data-plan-done]'); if (!box) return;
+    box.disabled = true;
+    try { plan = (await api('planDone', {key: box.dataset.planDone, done: box.checked})).plan; renderPlanning(); }
+    catch (err) { box.checked = !box.checked; box.disabled = false; feedback(err.message, true); }
+  });
+}
 
 window.BRYCWorkspace = {load, reset, feedback, navigate};
 })();
