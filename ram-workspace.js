@@ -7,7 +7,7 @@
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null, editingGoals = false;
-let plan = null, planView = 'week', planEditing = null, planLoading = false, planFresh = false, planFetch = null, editorShown = false;   // the season plan (Planning.gs)
+let plan = null, planView = 'week', planEditing = null, planLoading = false, planFresh = false, planFetch = null, editorShown = false, planSlide = null;   // the season plan (Planning.gs)
 
 const PAGES = {
   overview: ['Recruitment Overview', 'Progress toward this year\'s goals, where every Fellow and prospective student stands, and what needs attention.'],
@@ -66,7 +66,7 @@ function renderSubnav() {
   fill('applications', items('app-grade', $('#application-grade').value, byGrade));
   fill('fellows', items('fellow-grade', $('#fellow-grade').value, byGrade));
   fill('followups', items('task-status', $('#task-status').value, [['open', 'Open'], ['Needs follow-up', 'Needs follow-up'], ['In progress', 'In progress'], ['Complete', 'Complete']]));
-  fill('planning', items('plan-view', planView, [['week', 'This week'], ['weekly', 'Weekly plan'], ['strategy', 'Strategy']]));
+  fill('planning', items('plan-view', planView, [['week', 'This week'], ['weekly', 'Weekly plan'], ['strategy', 'Strategy'], ['slides', 'Slides']]));
 }
 
 function applySubnav(key, value) {
@@ -1208,8 +1208,11 @@ function renderPlanning() {
   if (!plan.ready) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state"><h3>The season plan isn't set up yet</h3><p>In RAM HQ's Apps Script, add the Script Properties PLAN_DOC_ID and PLAN_DECK_ID, then run <code>setupPlanning</code>.</p></div>`; return; }
   const months = planWeeks();
   editorShown = false;
-  box.innerHTML = planView === 'weekly' ? planWeekly(months) : planView === 'strategy' ? planStrategy() : planThisWeek(months);
-  box.insertAdjacentHTML('beforeend', planRail(box));
+  if (planView === 'slides') renderSlides(box);
+  else {
+    box.innerHTML = planView === 'weekly' ? planWeekly(months) : planView === 'strategy' ? planStrategy() : planThisWeek(months);
+    box.insertAdjacentHTML('beforeend', planRail(box));
+  }
   updateRail();
   const form = box.querySelector('[data-plan-form] textarea'); if (form) { form.focus(); form.setSelectionRange(form.value.length, form.value.length); }
 }
@@ -1393,6 +1396,97 @@ function updateRail() {
 let railTick = false;
 window.addEventListener('scroll', () => { if (railTick) return; railTick = true; requestAnimationFrame(() => { railTick = false; updateRail(); }); }, {passive: true});
 
+/* ---------- the slide deck, next to its words ---------- */
+
+// Every slide's text boxes are named for their slide ("p2_i11" is on slide p2),
+// so each slide gets the plan's words that sit on it, in the order they appear.
+function slidePages() {
+  const pages = new Map(), num = v => Number(String(v).replace(/\D/g, '')) || 0;
+  plan.items.forEach(x => x.slides.forEach((sl, i) => {
+    const page = String(sl.id || '').split('_')[0]; if (!page) return;
+    if (!pages.has(page)) pages.set(page, []);
+    pages.get(page).push({x, sl, box: num(String(sl.id).split('_')[1])});
+  }));
+  return [...pages].sort((a, b) => num(a[0]) - num(b[0])).map(([id, words], n) => {
+    words.sort((a, b) => a.box - b.box || (a.x.row ?? 0) - (b.x.row ?? 0) || (a.x.col ?? 0) - (b.x.col ?? 0));
+    const count = {};
+    words.forEach(w => { if (w.x.section !== 'Overview') count[w.x.section] = (count[w.x.section] || 0) + 1; });
+    const top = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    return {id, words, name: n === 0 ? 'Cover' : top ? top.split(':')[0] : `Slide ${n + 1}`};
+  });
+}
+
+const cellAt = (t, r, c) => plan.items.find(k => k.table === t && k.row === r && k.col === c);
+function wordLabel(x) {
+  if (x.label) return x.label.replace(/^cover: /i, '').replace(/ label$/i, ' label');
+  if (x.table !== null) return [x.col > 0 ? cellAt(x.table, x.row, 0)?.text : '', cellAt(x.table, 0, x.col)?.text].filter(Boolean).join(' · ') || x.section;
+  return x.kind === 'bullet' ? 'Bullet' : 'Text';
+}
+
+function slideWord({x, sl}) {
+  const shown = sl.follows ? x.text : sl.text;
+  let body;
+  if (planEditing === x.key && !editorShown) { editorShown = true; body = planEditor(x); }
+  else body = `<span class="plan-text plan-editable" data-plan-edit="${esc(x.key)}" role="button" tabindex="0"${edited(x)}>${esc(shown)}<span class="plan-pencil" aria-hidden="true"></span><span class="sr-only"> (edit)</span></span>`;
+  return `<li><div class="plan-word-label">${esc(wordLabel(x))}${x.inDoc ? '<span class="plan-word-tag">Also in the doc</span>' : ''}</div>${body}</li>`;
+}
+
+const deckUrl = (page, mode) => `https://docs.google.com/presentation/d/${encodeURIComponent(plan.deckId)}/${mode === 'edit' ? 'edit#slide=id.' + encodeURIComponent(page) : 'embed?start=false&loop=false&rm=minimal&slide=id.' + encodeURIComponent(page)}`;
+
+// The viewer stays put while the words beside it change, so editing never reloads it.
+function renderSlides(box) {
+  if (!plan.deckId) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state"><h3>One more step for the Slides view</h3><p>Paste the latest <code>Planning.gs</code> into RAM HQ's Apps Script and deploy a new version.</p></div>`; return; }
+  const pages = slidePages();
+  if (!pages.length) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state">None of the plan's words are on a slide yet.</div>`; return; }
+  if (!pages.some(p => p.id === planSlide)) planSlide = pages[0].id;
+  const at = pages.findIndex(p => p.id === planSlide), page = pages[at];
+  let shell = box.querySelector('.plan-slides');
+  if (!shell || shell.dataset.deck !== plan.deckId) {
+    box.innerHTML = `<div class="plan-slides" data-deck="${esc(plan.deckId)}">
+      <nav class="plan-slide-strip" aria-label="Slides" data-slide-strip></nav>
+      <div class="plan-slide-main">
+        <div class="plan-slide-stage">
+          <div class="plan-slide-frame"><iframe class="plan-deck-frame" title="Season plan slides" allowfullscreen></iframe></div>
+          <div class="plan-slide-bar">
+            <button class="ws-tool-button" data-slide-step="-1" type="button" aria-label="Previous slide">←</button><span data-slide-count></span><button class="ws-tool-button" data-slide-step="1" type="button" aria-label="Next slide">→</button>
+            <span class="plan-slide-bar-end"><button class="ws-tool-button" data-slide-full type="button">Full screen</button><a class="ws-tool-button" data-slide-open target="_blank" rel="noopener">Open in Google Slides ↗</a></span>
+          </div>
+          <p class="plan-slide-help">The slide shows here when you're signed in to your BRYC Google account in this browser and can view the deck. If it doesn't load (Safari often blocks it), use Open in Google Slides. Layout, colors, and new slides are changed in Google Slides.</p>
+        </div>
+        <aside class="plan-slide-words" data-slide-words aria-live="polite"></aside>
+      </div></div>`;
+    shell = box.querySelector('.plan-slides');
+  }
+  const frame = shell.querySelector('iframe');
+  if (frame.dataset.page !== page.id) { frame.dataset.page = page.id; frame.src = deckUrl(page.id); }
+  shell.querySelector('[data-slide-strip]').innerHTML = pages.map((p, n) => `<button type="button" data-slide-go="${esc(p.id)}"${p.id === page.id ? ' aria-current="true"' : ''}><span>${n + 1}</span>${esc(p.name)}</button>`).join('');
+  shell.querySelector('[data-slide-count]').textContent = `Slide ${at + 1} of ${pages.length}`;
+  shell.querySelector('[data-slide-step="-1"]').disabled = at === 0;
+  shell.querySelector('[data-slide-step="1"]').disabled = at === pages.length - 1;
+  shell.querySelector('[data-slide-open]').href = deckUrl(page.id, 'edit');
+  shell.querySelector('[data-slide-words]').innerHTML = `<div class="plan-slide-words-head"><div class="workspace-subtitle">WORDS ON THIS SLIDE</div><h3>${esc(page.name)}</h3><p>Click a line to change it. The slide reloads after you save.</p></div><ol>${page.words.map(slideWord).join('')}</ol>`;
+  shell.querySelector('[data-slide-strip] [aria-current]')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+}
+
+function goToSlide(to) {
+  const pages = slidePages(), at = pages.findIndex(p => p.id === planSlide);
+  const next = typeof to === 'number' ? pages[Math.min(pages.length - 1, Math.max(0, at + to))] : pages.find(p => p.id === to);
+  if (!next || next.id === planSlide) return;
+  planSlide = next.id; planEditing = null; renderPlanning();
+}
+
+// After a save, Google needs a moment to redraw the slide.
+function reloadSlide() {
+  const f = $('.plan-deck-frame'); if (!f || planView !== 'slides') return;
+  setTimeout(() => { if (f.isConnected) f.src = deckUrl(f.dataset.page) + '&t=' + Date.now(); }, 1500);
+}
+
+document.addEventListener('keydown', e => {
+  if (planView !== 'slides' || !$('.plan-slides')?.getClientRects().length || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.key === 'ArrowLeft') goToSlide(-1); else if (e.key === 'ArrowRight') goToSlide(1);
+});
+
 function planItem(key) { return plan?.items.find(x => x.key === key); }
 
 async function savePlanEdit(form) {
@@ -1403,7 +1497,7 @@ async function savePlanEdit(form) {
   const b = form.querySelector('.plan-save'); b.disabled = true; b.textContent = 'Saving…';
   try {
     const out = await api('savePlan', {key: x.key, text, slides, base: x.text});
-    keepPlan(out.plan); planEditing = null; renderPlanning();
+    keepPlan(out.plan); planEditing = null; renderPlanning(); reloadSlide();
     const both = x.inDoc && x.slides.length;
     feedback(out.warnings?.length ? out.warnings.join(' ') : `Saved. ${both ? 'The plan doc and slides are' : x.inDoc ? 'The plan doc is' : 'The slides are'} updated.`, !!out.warnings?.length);
   } catch (e) { b.disabled = false; b.textContent = 'Save'; feedback(e.message, true); }
@@ -1416,6 +1510,9 @@ if (planBox) {
     if (edit && !e.target.closest('input') && !e.target.closest('[data-plan-form]')) { planEditing = edit.dataset.planEdit; renderPlanning(); return; }
     if (e.target.closest('[data-plan-cancel]')) { planEditing = null; renderPlanning(); return; }
     if (e.target.closest('[data-plan-reload]')) openPlanning(true);
+    const go = e.target.closest('[data-slide-go],[data-slide-step]');
+    if (go) { goToSlide(go.dataset.slideGo || Number(go.dataset.slideStep)); return; }
+    if (e.target.closest('[data-slide-full]')) { $('.plan-deck-frame')?.requestFullscreen?.(); return; }
     const to = e.target.closest('[data-rail-to]');
     if (to) { const sec = document.getElementById(to.dataset.railTo); if (sec) window.scrollTo({top: sec.getBoundingClientRect().top + window.scrollY - ($('.topbar')?.offsetHeight || 0) - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'}); }
   });

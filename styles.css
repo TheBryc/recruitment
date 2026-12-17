@@ -1161,3 +1161,31 @@ p.plan-text{margin:0 0 12px}p.plan-text:last-child{margin-bottom:0}
   .plan-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .plan-stat{padding:14px}.plan-stat-value .plan-text{font-size:1.45rem}
 }
+/* Season plan: Slides view (the deck beside its words) */
+.plan-slides{display:grid;gap:16px}
+.plan-slide-strip{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:thin}
+.plan-slide-strip button{flex:none;display:inline-flex;align-items:center;gap:8px;border:1px solid #e4e3df;background:#fff;border-radius:999px;padding:6px 14px 6px 6px;font-size:.84rem;font-weight:700;color:#3a3b40;cursor:pointer;transition:background .15s,border-color .15s}
+.plan-slide-strip button:hover{border-color:#c9c8c3}
+.plan-slide-strip button span{width:24px;height:24px;border-radius:50%;background:#f1f0ed;display:grid;place-items:center;font-size:.72rem;font-variant-numeric:tabular-nums}
+.plan-slide-strip button[aria-current]{background:var(--ink);border-color:var(--ink);color:#fff}
+.plan-slide-strip button[aria-current] span{background:var(--pink);color:#fff}
+.plan-slide-main{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(280px,1fr);gap:18px;align-items:start}
+.plan-slide-stage{display:grid;gap:12px;min-width:0}
+.plan-slide-frame{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#161616;box-shadow:0 14px 34px rgba(20,20,30,.16)}
+.plan-slide-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.plan-slide-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.plan-slide-bar [data-slide-step]{min-width:42px;font-size:1rem}
+.plan-slide-bar [data-slide-count]{font-size:.84rem;font-weight:700;color:#5d5f66;font-variant-numeric:tabular-nums}
+.plan-slide-bar-end{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.plan-slide-bar a{text-decoration:none}
+.plan-slide-help{margin:0;font-size:.78rem;color:#8a8a90;line-height:1.5}
+.plan-slide-words{background:#fff;border:1px solid #ebebee;border-radius:16px;padding:20px 20px 12px;position:sticky;top:96px;max-height:calc(100vh - 120px);overflow:auto}
+.plan-slide-words h3{margin:4px 0;font-size:1.15rem;color:var(--ink)}
+.plan-slide-words-head p{margin:0 0 10px;font-size:.82rem;color:#6b6c72}
+.plan-slide-words ol{list-style:none;margin:0;padding:0}
+.plan-slide-words li{padding:11px 0;border-top:1px solid #f0f0f2}
+.plan-word-label{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:.68rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#8a8a90;margin-bottom:4px}
+.plan-word-tag{font-size:.66rem;letter-spacing:0;text-transform:none;background:#f1f0ed;color:#6b6c72;border-radius:999px;padding:1px 8px;font-weight:700}
+.plan-slide-words .plan-text{font-size:.92rem;color:var(--ink)}
+.plan-slide-words .plan-editor-foot{flex-direction:column;align-items:stretch}.plan-slide-words .plan-editor-foot>span:last-child{justify-content:flex-end}
+@media(max-width:1100px){.plan-slide-main{grid-template-columns:1fr}.plan-slide-words{position:static;max-height:none}}

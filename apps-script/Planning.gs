@@ -295,7 +295,7 @@ function planItems(ss) {
       key: cleanValue(r.Key), part: cleanValue(r.Part), section: cleanValue(r.Section), kind: cleanValue(r.Kind),
       label: cleanValue(r.Label), text: readPlanText(r.Text).trim(), order: Number(r.Order) || 0,
       doc: cleanValue(r['Doc Ref']) ? JSON.parse(cleanValue(r['Doc Ref'])) : null,
-      slides: slides.map(s => ({ follows: !!s.follows, text: s.follows ? '' : String(s.text || '') })),
+      slides: slides.map(s => ({ id: String(s.id || ''), follows: !!s.follows, text: s.follows ? '' : String(s.text || '') })),
       updated: r.Updated instanceof Date ? r.Updated.toISOString() : cleanValue(r.Updated), updatedBy: cleanValue(r['Updated By'])
     };
   }).sort((a, b) => a.order - b.order);
@@ -311,7 +311,9 @@ function staffPlan(ss, staff) {
   readObjects(ss.getSheetByName(PLANNING.doneSheet)).forEach(r => {
     if (isTrue(r.Done)) done[cleanValue(r.Key)] = { by: cleanValue(r.By), at: r.At instanceof Date ? r.At.toISOString() : cleanValue(r.At) };
   });
-  return { plan: { ready: items.length > 0, items, done } };
+  // The deck's ID lets the workspace show the slides next to their words.
+  const deckId = PropertiesService.getScriptProperties().getProperty('PLAN_DECK_ID') || '';
+  return { plan: { ready: items.length > 0, items, done, deckId } };
 }
 
 

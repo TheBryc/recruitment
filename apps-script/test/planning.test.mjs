@@ -114,10 +114,11 @@ test('setup reads the doc and deck into PLAN, once', () => {
   const target = item(plan, x => x.table === 0 && x.row === 1 && x.col === 2);
   assert.equal(target.text, '20', 'numbers stay text');
   assert.equal(target.section, 'Targets');
-  assert.deepEqual(target.slides, [{follows: true, text: ''}], 'the slide shows the same number');
+  assert.deepEqual(target.slides, [{id: 'p2_i11', follows: true, text: ''}], 'the slide shows the same number');
+  assert.equal(plan.deckId, 'deck-1', 'the workspace can show the deck');
   const pct = item(plan, x => x.table === 0 && x.row === 4 && x.col === 2);
-  assert.deepEqual(pct.slides, [{follows: false, text: '80%'}], 'the slide has its own words');
-  assert.deepEqual(item(plan, x => x.table === 0 && x.row === 1 && x.col === 1).slides, [{follows: true, text: ''}], 'PY27: {} wraps the doc');
+  assert.deepEqual(pct.slides, [{id: 'p2_i26', follows: false, text: '80%'}], 'the slide has its own words');
+  assert.deepEqual(item(plan, x => x.table === 0 && x.row === 1 && x.col === 1).slides, [{id: 'p2_i13', follows: true, text: ''}], 'PY27: {} wraps the doc');
   const week = item(plan, x => x.part === 'weekly' && x.kind === 'cell' && x.text === 'Email schools.');
   assert.equal(week.section, 'January');
   const keyDate = item(plan, x => x.kind === 'slide' && x.label === 'Jan 4');
@@ -157,7 +158,7 @@ test('a slide with its own words gets the words given for it', () => {
   assert.equal(doc.kids.find(k => k.getType() === 'LIST_ITEM' && /visit week/.test(k.getText())).getText(), 'Enter cards by Friday of the visit week.');
   assert.equal(deck.shapes.p5_i18.value, 'Enter every card by Friday.');
   assert.ok(doc.kids.find(k => k.getType() === 'LIST_ITEM' && /visit week/.test(k.getText())).styled.length, 'the look of the bullet is kept');
-  assert.deepEqual(item(out.plan, x => x.key === bullet.key).slides, [{follows: false, text: 'Enter every card by Friday.'}]);
+  assert.deepEqual(item(out.plan, x => x.key === bullet.key).slides, [{id: 'p5_i18', follows: false, text: 'Enter every card by Friday.'}]);
   // A matching slide table cell
   const month = item(ana('plan').plan, x => x.table === 3 && x.row === 2 && x.col === 2);
   ana('savePlan', {key: month.key, text: 'Feb 26: 30 visits'});
