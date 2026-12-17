@@ -1412,7 +1412,7 @@ function slidePages() {
     const count = {};
     words.forEach(w => { if (w.x.section !== 'Overview') count[w.x.section] = (count[w.x.section] || 0) + 1; });
     const top = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
-    return {id, words, name: n === 0 ? 'Cover' : top ? top.split(':')[0] : `Slide ${n + 1}`};
+    return {id, words, name: n === 0 ? 'Overview' : top ? top.split(':')[0] : `Slide ${n + 1}`};
   });
 }
 
