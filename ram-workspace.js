@@ -7,7 +7,7 @@
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null, editingGoals = false;
-let plan = null, planView = 'week', planEditing = null, planLoading = false;   // the season plan (Planning.gs)
+let plan = null, planView = 'week', planEditing = null, planLoading = false, planFresh = false, planFetch = null, editorShown = false;   // the season plan (Planning.gs)
 
 const PAGES = {
   overview: ['Recruitment Overview', 'Progress toward this year\'s goals, where every Fellow and prospective student stands, and what needs attention.'],
@@ -103,11 +103,13 @@ function load(next, apiFn, opts = {}) {
   options($('#schools-status'), data.lists.partnershipStatuses, 2);
   renderAll();
   if (!opts.copy) loadTexts(true);
+  if (api && !planFresh && !planFetch) { if (!plan) plan = cachedPlan(); fetchPlan(); }   // ready before Planning opens
 }
 
-function reset() {
+function reset(forget) {
   txReset();
-  data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; plan = null; planEditing = null; closeDrawer();
+  data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; plan = null; planEditing = null; planFresh = false; closeDrawer();
+  if (forget) try { localStorage.removeItem(PLAN_CACHE); } catch (e) { /* nothing kept */ }
   ['#ws-goals', '#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#prospects-body', '#applications-body', '#fellows-body', '#workspace-tasks', '#schools-body']
     .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
 }
@@ -1104,12 +1106,36 @@ document.addEventListener('click', e => {
 // slide deck. Every save here is written back into both, so nobody opens them.
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-async function openPlanning(force) {
-  if (!api || planLoading || (plan && !force)) { renderPlanning(); return; }
-  planLoading = true; renderPlanning();
-  try { plan = (await api('plan')).plan; }
-  catch (e) { feedback(e.message, true); }
-  planLoading = false; renderPlanning();
+// Fast: the last copy on this computer shows at once, and the fresh one is
+// fetched in the background (it starts at sign-in, before Planning is opened).
+const PLAN_CACHE = 'bryc-ws-plan';
+function cachedPlan() { try { const c = JSON.parse(localStorage.getItem(PLAN_CACHE) || 'null'); return c?.items ? c : null; } catch (e) { return null; } }
+function keepPlan(next) { plan = next; try { localStorage.setItem(PLAN_CACHE, JSON.stringify(next)); } catch (e) { /* full or private: just this visit */ } }
+
+function openPlanning(force) {
+  if (!plan) plan = cachedPlan();
+  renderPlanning();
+  if (api && (force || !planFresh)) fetchPlan(force);
+}
+
+function fetchPlan(loud) {
+  if (planFetch) return planFetch;
+  planLoading = true; planStatus(); if (!plan) renderPlanning();
+  planFetch = (async () => {
+    try {
+      const fresh = (await api('plan')).plan, same = plan && JSON.stringify(fresh) === JSON.stringify(plan);
+      keepPlan(fresh); planFresh = true;
+      if (!same && !planEditing) renderPlanning();
+      if (loud) feedback('The season plan is up to date.');
+    } catch (e) { if (loud || !plan) feedback(e.message, true); }
+    planLoading = false; planFetch = null; planStatus(); if (!plan) renderPlanning();
+  })();
+  return planFetch;
+}
+
+function planStatus() {
+  const b = $('[data-plan-reload]'); if (!b) return;
+  b.disabled = planLoading; b.textContent = planLoading ? 'Updating…' : 'Reload plan';
 }
 
 // "Jan 4 · Kickoff" or "Dec 16–18" → that Monday, in this recruitment season.
@@ -1160,7 +1186,8 @@ const edited = x => x.updatedBy && x.updatedBy !== 'Setup' && x.updatedBy !== 'R
 
 // A piece of the plan: its words (click to edit) or, while editing, the form.
 function planText(x, tag = 'span') {
-  if (planEditing === x.key) return planEditor(x);
+  if (planEditing === x.key && !editorShown) { editorShown = true; return planEditor(x); }
+  if (planEditing === x.key) return `<${tag} class="plan-text">${esc(x.text)}</${tag}>`;
   if (x.kind === 'th') return `<${tag} class="plan-text">${esc(x.text)}</${tag}>`;
   return `<${tag} class="plan-text plan-editable" data-plan-edit="${esc(x.key)}" role="button" tabindex="0"${edited(x)}>${esc(x.text) || '<em class="plan-empty">Add text</em>'}<span class="plan-pencil" aria-hidden="true"></span><span class="sr-only"> (edit)</span></${tag}>`;
 }
@@ -1177,10 +1204,13 @@ function planEditor(x) {
 function renderPlanning() {
   const box = $('#plan-body'); if (!box) return;
   renderSubnav();
-  if (!plan) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state">${planLoading ? 'Loading the season plan…' : 'The season plan hasn\'t loaded yet.'}</div>`; return; }
+  if (!plan) { box.innerHTML = planLoading ? `<div class="plan-skeleton" aria-label="Loading the season plan"><span></span><span></span><span></span></div>` : `<div class="panel workspace-panel plan-empty-state">The season plan hasn't loaded yet.</div>`; return; }
   if (!plan.ready) { box.innerHTML = `<div class="panel workspace-panel plan-empty-state"><h3>The season plan isn't set up yet</h3><p>In RAM HQ's Apps Script, add the Script Properties PLAN_DOC_ID and PLAN_DECK_ID, then run <code>setupPlanning</code>.</p></div>`; return; }
   const months = planWeeks();
+  editorShown = false;
   box.innerHTML = planView === 'weekly' ? planWeekly(months) : planView === 'strategy' ? planStrategy() : planThisWeek(months);
+  box.insertAdjacentHTML('beforeend', planRail(box));
+  updateRail();
   const form = box.querySelector('[data-plan-form] textarea'); if (form) { form.focus(); form.setSelectionRange(form.value.length, form.value.length); }
 }
 
@@ -1200,19 +1230,19 @@ function planThisWeek(months) {
   const {week, next, upcoming, ended} = currentWeek(months), cp = nextCheckpoint(months);
   if (!week) return `<div class="panel workspace-panel plan-empty-state">The weekly plan has no weeks yet.</div>`;
   const kicker = upcoming ? 'Coming up' : ended ? 'Last week of the plan' : 'This week';
-  const nextList = next ? `<section class="panel workspace-panel plan-next"><div class="workspace-subtitle">NEXT WEEK · ${esc(next.month.section.split(':')[0].toUpperCase())}</div><h3>${esc(next.label.text)}</h3>
+  const nextList = next ? `<section class="panel workspace-panel plan-next" id="plan-sec-next" data-rail="Next week"><div class="workspace-subtitle">NEXT WEEK · ${esc(next.month.section.split(':')[0].toUpperCase())}</div><h3>${esc(next.label.text)}</h3>
     <ul>${next.tasks.map(t => `<li><strong>${esc(t.person)}</strong><span>${esc(t.cell.text)}</span></li>`).join('')}</ul></section>` : '';
-  return `<section class="panel workspace-panel plan-week">
+  return `<section class="panel workspace-panel plan-week" id="plan-sec-week" data-rail="${esc(kicker)}">
       <div class="workspace-panel-head"><div><div class="workspace-subtitle">${esc(kicker.toUpperCase())} · ${esc(week.month.section.split(':')[0].toUpperCase())}</div><h3>${planText(week.label)}</h3></div></div>
       <div class="plan-tasks">${week.tasks.map(t => taskCard(t, true)).join('')}</div>
     </section>
-    ${cp ? `<section class="plan-checkpoint"><span class="plan-flag" aria-hidden="true"></span><div><div class="workspace-subtitle">NEXT CHECKPOINT</div>${planText(cp, 'p')}</div></section>` : ''}
+    ${cp ? `<section class="plan-checkpoint" id="plan-sec-cp" data-rail="Next checkpoint"><span class="plan-flag" aria-hidden="true"></span><div><div class="workspace-subtitle">NEXT CHECKPOINT</div>${planText(cp, 'p')}</div></section>` : ''}
     ${nextList}`;
 }
 
 function planWeekly(months) {
   const {week} = currentWeek(months);
-  return months.map(m => `<section class="panel workspace-panel plan-month">
+  return months.map((m, i) => `<section class="panel workspace-panel plan-month" id="plan-sec-m${i}" data-rail="${esc(m.section.split(':')[0])}">
     <div class="workspace-panel-head"><div><div class="workspace-subtitle">WEEKLY PLAN</div><h3>${esc(m.section)}</h3></div></div>
     <div class="workspace-table-wrap"><table class="workspace-table plan-grid"><thead><tr><th>Week</th>${m.people.map(p => `<th>${esc(p)}</th>`).join('')}</tr></thead>
     <tbody>${m.rows.map(r => `<tr class="${week && week.label.key === r.label.key ? 'plan-now' : ''}"><th scope="row">${planText(r.label)}${week && week.label.key === r.label.key ? '<span class="ws-badge pink">This week</span>' : ''}</th>
@@ -1226,54 +1256,142 @@ function planIntro(part) {
   return intro.length ? `<section class="panel workspace-panel plan-section plan-note">${intro.map(x => planText(x, 'p')).join('')}</section>` : '';
 }
 
+// Strategy: each section of the doc, laid out for what it holds. Tables become
+// number tiles (targets), person cards (roles), cards (visit types), a month
+// timeline, or a scorecard; dates only on the slides become a timeline.
+const pad2 = n => String(n).padStart(2, '0');
+
 function planStrategy() {
   const items = plan.items.filter(x => x.part === 'strategy');
-  const sections = [...new Set(items.map(x => x.section))];
-  return sections.map(name => {
+  let n = 0;
+  return `<div class="plan-doc">${[...new Set(items.map(x => x.section))].map((name, i) => {
     const list = items.filter(x => x.section === name);
-    let html = '', bullets = [];
-    const flush = () => { if (bullets.length) { html += `<ul class="plan-bullets">${bullets.join('')}</ul>`; bullets = []; } };
-    const tables = [...new Set(list.filter(x => x.table !== null).map(x => x.table))];
-    const drawn = new Set();
-    list.filter(x => x.kind !== 'slide').forEach(x => {
-      if (x.table !== null) {
-        if (drawn.has(x.table)) return;
-        flush(); drawn.add(x.table);
-        const cells = list.filter(c => c.table === x.table), rows = [...new Set(cells.map(c => c.row))].sort((a, b) => a - b);
-        const at = (r, c) => cells.find(k => k.row === r && k.col === c);
-        const width = Math.max(...cells.map(c => c.col)) + 1;
-        html += `<div class="workspace-table-wrap"><table class="workspace-table plan-grid"><thead><tr>${Array.from({length: width}, (_, c) => `<th>${esc(at(0, c)?.text || '')}</th>`).join('')}</tr></thead><tbody>${
-          rows.filter(r => r > 0).map(r => `<tr>${Array.from({length: width}, (_, c) => { const k = at(r, c); return c === 0 ? `<th scope="row">${k ? planText(k) : ''}</th>` : `<td>${k ? planText(k) : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
-      } else if (x.kind === 'bullet') bullets.push(`<li>${planText(x)}</li>`);
-      else { flush(); html += planText(x, 'p'); }
-    });
-    flush();
-    html += slideOnlyBlock(list.filter(x => x.kind === 'slide'), !!html);
-    return `<section class="panel workspace-panel plan-section"><div class="workspace-panel-head"><div><div class="workspace-subtitle">STRATEGY</div><h3>${esc(name === 'Overview' ? 'The season' : name)}</h3></div></div>${html}</section>`;
-  }).join('');
+    if (name === 'Overview') return planHero(list, i);
+    return `<section class="plan-sec" id="plan-sec-${i}" data-rail="${esc(name)}"><header class="plan-sec-head"><span class="plan-sec-num">${pad2(++n)}</span><h3>${esc(name)}</h3></header>${sectionBody(name, list)}</section>`;
+  }).join('')}</div>`;
 }
 
-// Words that are only on the slides. Pairs ("Jan 4" + "Jan 4: what happens",
-// "Ambrose: title" + "Ambrose: role summary") read better side by side.
-function slideOnlyBlock(items, after) {
-  if (!items.length) return '';
-  const used = new Set(), parts = [];
-  const pairs = items.filter(x => /: what happens$/.test(x.label)).map(what => {
-    const date = items.find(x => x.label === what.label.replace(/: what happens$/, ''));
-    used.add(what.key); if (date) used.add(date.key);
-    return `<tr><th scope="row">${date ? planText(date) : ''}</th><td>${planText(what)}</td></tr>`;
+function planHero(list, i) {
+  const [lead, ...rest] = list.filter(x => x.kind !== 'slide' && x.table === null);
+  return `<section class="plan-hero" id="plan-sec-${i}" data-rail="The season"><div class="plan-hero-kicker">The season</div>
+    ${lead ? `<div class="plan-lead">${planText(lead, 'p')}</div>` : ''}${rest.map(x => planText(x, 'p')).join('')}${slideOnlyBlock(list.filter(x => x.kind === 'slide'), new Set())}</section>`;
+}
+
+function sectionBody(name, list) {
+  const slides = list.filter(x => x.kind === 'slide'), used = new Set();
+  let html = '', bullets = [];
+  const quote = slides.find(x => /lead-in$/i.test(x.label));
+  if (quote) { used.add(quote.key); html += `<blockquote class="plan-quote">${planText(quote, 'p')}</blockquote>`; }
+  const flush = () => { if (bullets.length) { html += `<ul class="plan-bullets${/open decision/i.test(name) ? ' open' : ''}">${bullets.join('')}</ul>`; bullets = []; } };
+  const drawn = new Set();
+  list.filter(x => x.kind !== 'slide').forEach(x => {
+    if (x.table !== null) {
+      if (drawn.has(x.table)) return;
+      flush(); drawn.add(x.table);
+      html += planTable(list.filter(c => c.table === x.table), slides, used);
+    } else if (x.kind === 'bullet') bullets.push(`<li>${planText(x)}</li>`);
+    else { flush(); html += `<div class="plan-para${/:$/.test(x.text) ? ' plan-label' : ''}">${planText(x, 'p')}</div>`; }
   });
-  if (pairs.length) parts.push(`<div class="workspace-table-wrap"><table class="workspace-table plan-grid plan-dates"><thead><tr><th>Date</th><th>What happens</th></tr></thead><tbody>${pairs.join('')}</tbody></table></div>`);
+  flush();
+  return html + slideOnlyBlock(slides.filter(x => !used.has(x.key)), used);
+}
+
+function planTable(cells, slides, used) {
+  const at = (r, c) => cells.find(k => k.row === r && k.col === c);
+  const t = (r, c, tag) => { const k = at(r, c); return k ? planText(k, tag) : ''; };
+  const width = Math.max(...cells.map(c => c.col)) + 1;
+  const head = Array.from({length: width}, (_, c) => at(0, c)?.text || '');
+  const rows = [...new Set(cells.map(c => c.row))].filter(r => r > 0).sort((a, b) => a - b);
+
+  // Roles: a blank corner and a name over each column → one card per person.
+  if (!head[0] && width > 1) {
+    return `<div class="plan-people">${head.slice(1).map((who, i) => {
+      const c = i + 1, title = slides.find(x => x.label === who + ': title'), summary = slides.find(x => x.label === who + ': role summary');
+      [title, summary].forEach(x => x && used.add(x.key));
+      return `<article class="plan-person"><header><span class="plan-avatar" aria-hidden="true">${esc(who.charAt(0))}</span><div><strong>${esc(who)}</strong>${title ? `<div class="plan-person-title">${planText(title)}</div>` : ''}</div></header>
+        ${summary ? `<div class="plan-person-summary">${planText(summary, 'p')}</div>` : ''}
+        <dl>${rows.map(r => `<div><dt>${t(r, 0)}</dt><dd>${t(r, c)}</dd></div>`).join('')}</dl></article>`;
+    }).join('')}</div>`;
+  }
+  // Targets: measure, last year, this year → number tiles.
+  if (width === 3 && /target/i.test(head[2]) && /py\s?\d|last/i.test(head[1])) {
+    return `<div class="plan-stats">${rows.map(r => `<div class="plan-stat"><div class="plan-stat-label">${t(r, 0)}</div><div class="plan-stat-value">${t(r, 2)}</div>
+      <div class="plan-stat-sub"><span class="plan-field-label">${esc(head[1])}</span>${t(r, 1)}</div></div>`).join('')}</div>`;
+  }
+  // Month by month: a timeline with this month marked.
+  if (width === 3 && /^month/i.test(head[0])) {
+    const now = MONTHS[new Date().getMonth()];
+    return `<div class="plan-months"><div class="plan-month-row plan-month-head">${head.map(h => `<span>${esc(h)}</span>`).join('')}</div>${rows.map(r => {
+      const isNow = new RegExp('\\b' + now + '\\b', 'i').test(at(r, 0)?.text || '');
+      return `<div class="plan-month-row${isNow ? ' now' : ''}"><div class="plan-month-name">${t(r, 0)}${isNow ? '<span class="ws-badge pink">Now</span>' : ''}</div><div>${t(r, 1)}</div><div class="plan-month-check"><span class="plan-flag" aria-hidden="true"></span>${t(r, 2)}</div></div>`;
+    }).join('')}</div>`;
+  }
+  // Visit types (name, when, target) → cards.
+  if (width === 3 && /target/i.test(head[2])) {
+    return `<div class="plan-cards">${rows.map(r => `<article class="plan-card"><div class="plan-card-title">${t(r, 0)}</div>
+      <div class="plan-card-field"><span class="plan-field-label">${esc(head[1])}</span>${t(r, 1)}</div><div class="plan-card-field goal"><span class="plan-field-label">${esc(head[2])}</span>${t(r, 2)}</div></article>`).join('')}</div>`;
+  }
+  // Measure and target → a scorecard.
+  if (width === 2) {
+    return `<ul class="plan-score"><li class="plan-score-head"><span>${esc(head[0])}</span><span>${esc(head[1])}</span></li>${rows.map(r => `<li><div>${t(r, 0)}</div><div class="plan-score-target">${t(r, 1)}</div></li>`).join('')}</ul>`;
+  }
+  return `<div class="workspace-table-wrap"><table class="workspace-table plan-grid"><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
+    rows.map(r => `<tr>${head.map((_, c) => c === 0 ? `<th scope="row">${t(r, c)}</th>` : `<td>${t(r, c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+// Words that are only on the slides: dates become a timeline, a checklist a
+// checklist, a note a callout, and the cover slide's labels sit tucked away.
+function slideOnlyBlock(items, used) {
+  if (!items.length) return '';
+  const parts = [], take = x => { used.add(x.key); return x; };
+  const today = dayStart(new Date());
+  let nextShown = false;
+  const dates = items.filter(x => /: what happens$/.test(x.label)).map(what => {
+    const date = items.find(x => x.label === what.label.replace(/: what happens$/, ''));
+    take(what); if (date) take(date);
+    const d = weekStart(date?.text || ''), past = d && d < today, next = !past && !nextShown && (nextShown = true);
+    return `<li class="${past ? 'past' : ''}${next ? ' next' : ''}"><div class="plan-tl-date">${date ? planText(date) : ''}</div><div class="plan-tl-what">${planText(what)}${next ? '<span class="ws-badge pink">Next</span>' : ''}</div></li>`;
+  });
+  if (dates.length) parts.push(`<ol class="plan-timeline">${dates.join('')}</ol>`);
   const people = items.filter(x => /: title$/.test(x.label)).map(title => {
     const who = title.label.replace(/: title$/, ''), summary = items.find(x => x.label === who + ': role summary');
-    used.add(title.key); if (summary) used.add(summary.key);
-    return `<article class="plan-person"><strong>${esc(who)}</strong><div class="plan-person-title">${planText(title)}</div>${summary ? planText(summary, 'p') : ''}</article>`;
+    take(title); if (summary) take(summary);
+    return `<article class="plan-person"><header><span class="plan-avatar" aria-hidden="true">${esc(who.charAt(0))}</span><div><strong>${esc(who)}</strong><div class="plan-person-title">${planText(title)}</div></div></header>${summary ? `<div class="plan-person-summary">${planText(summary, 'p')}</div>` : ''}</article>`;
   });
   if (people.length) parts.push(`<div class="plan-people">${people.join('')}</div>`);
-  const rest = items.filter(x => !used.has(x.key));
-  if (rest.length) parts.push(`<dl>${rest.map(x => `<div><dt>${esc(x.label.replace(/^Cover: /, 'Cover slide: '))}</dt><dd>${planText(x)}</dd></div>`).join('')}</dl>`);
-  return `<div class="plan-slide-only${after ? '' : ' first'}">${after ? '<div class="workspace-subtitle">ON THE SLIDES</div>' : ''}${parts.join('')}</div>`;
+  const checks = items.filter(x => /^checklist \d/i.test(x.label)), checkHead = items.find(x => /^checklist heading/i.test(x.label));
+  if (checks.length) {
+    checks.forEach(take); if (checkHead) take(checkHead);
+    parts.push(`<div class="plan-checklist">${checkHead ? `<div class="plan-checklist-head">${planText(checkHead)}</div>` : ''}<ul>${checks.map(x => `<li>${planText(x)}</li>`).join('')}</ul></div>`);
+  }
+  items.filter(x => /^note$/i.test(x.label)).forEach(x => { take(x); parts.push(`<div class="plan-callout"><span class="plan-callout-icon" aria-hidden="true">!</span>${planText(x, 'p')}</div>`); });
+  const cover = items.filter(x => /^cover: /i.test(x.label)), rest = items.filter(x => !used.has(x.key) && !cover.includes(x));
+  if (rest.length) parts.push(`<dl class="plan-dl">${rest.map(x => `<div><dt>${esc(x.label)}</dt><dd>${planText(x)}</dd></div>`).join('')}</dl>`);
+  if (cover.length) {
+    const open = cover.some(x => x.key === planEditing) ? ' open' : '';
+    parts.push(`<details class="plan-more"${open}><summary>Cover slide wording</summary><dl class="plan-dl">${cover.map(x => `<div><dt>${esc(x.label.replace(/^cover: /i, '').replace(/ label$/i, ''))}</dt><dd>${planText(x)}</dd></div>`).join('')}</dl></details>`);
+  }
+  return parts.join('');
 }
+
+// The dot rail: one dot per section of the view; the pink one is where you are.
+function planRail(box) {
+  const secs = [...box.querySelectorAll('[data-rail]')];
+  if (secs.length < 2) return '';
+  return `<nav class="section-rail plan-rail" aria-label="Sections of the plan"><ol>${secs.map(sec => `<li><button type="button" data-rail-to="${esc(sec.id)}"><span class="rail-label">${esc(sec.dataset.rail)}</span></button></li>`).join('')}</ol></nav>`;
+}
+
+function updateRail() {
+  const rail = $('#plan-body .plan-rail'); if (!rail || !rail.getClientRects().length) return;
+  const dots = [...rail.querySelectorAll('[data-rail-to]')], line = window.innerHeight * 0.32;
+  const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+  let on = 0;
+  dots.forEach((d, i) => { const sec = document.getElementById(d.dataset.railTo); if (sec && sec.getBoundingClientRect().top <= line) on = i; });
+  if (atEnd) on = dots.length - 1;
+  dots.forEach((d, i) => { if (i === on) d.setAttribute('aria-current', 'true'); else d.removeAttribute('aria-current'); });
+}
+let railTick = false;
+window.addEventListener('scroll', () => { if (railTick) return; railTick = true; requestAnimationFrame(() => { railTick = false; updateRail(); }); }, {passive: true});
 
 function planItem(key) { return plan?.items.find(x => x.key === key); }
 
@@ -1285,7 +1403,7 @@ async function savePlanEdit(form) {
   const b = form.querySelector('.plan-save'); b.disabled = true; b.textContent = 'Saving…';
   try {
     const out = await api('savePlan', {key: x.key, text, slides, base: x.text});
-    plan = out.plan; planEditing = null; renderPlanning();
+    keepPlan(out.plan); planEditing = null; renderPlanning();
     const both = x.inDoc && x.slides.length;
     feedback(out.warnings?.length ? out.warnings.join(' ') : `Saved. ${both ? 'The plan doc and slides are' : x.inDoc ? 'The plan doc is' : 'The slides are'} updated.`, !!out.warnings?.length);
   } catch (e) { b.disabled = false; b.textContent = 'Save'; feedback(e.message, true); }
@@ -1295,9 +1413,11 @@ const planBox = $('#staff-planning');
 if (planBox) {
   planBox.addEventListener('click', e => {
     const edit = e.target.closest('[data-plan-edit]');
-    if (edit && !e.target.closest('input')) { planEditing = edit.dataset.planEdit; renderPlanning(); return; }
+    if (edit && !e.target.closest('input') && !e.target.closest('[data-plan-form]')) { planEditing = edit.dataset.planEdit; renderPlanning(); return; }
     if (e.target.closest('[data-plan-cancel]')) { planEditing = null; renderPlanning(); return; }
     if (e.target.closest('[data-plan-reload]')) openPlanning(true);
+    const to = e.target.closest('[data-rail-to]');
+    if (to) { const sec = document.getElementById(to.dataset.railTo); if (sec) window.scrollTo({top: sec.getBoundingClientRect().top + window.scrollY - ($('.topbar')?.offsetHeight || 0) - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'}); }
   });
   planBox.addEventListener('keydown', e => {
     const edit = e.target.closest('[data-plan-edit]');
@@ -1309,7 +1429,7 @@ if (planBox) {
   planBox.addEventListener('change', async e => {
     const box = e.target.closest('[data-plan-done]'); if (!box) return;
     box.disabled = true;
-    try { plan = (await api('planDone', {key: box.dataset.planDone, done: box.checked})).plan; renderPlanning(); }
+    try { keepPlan((await api('planDone', {key: box.dataset.planDone, done: box.checked})).plan); renderPlanning(); }
     catch (err) { box.checked = !box.checked; box.disabled = false; feedback(err.message, true); }
   });
 }

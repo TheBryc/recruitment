@@ -18,8 +18,9 @@ const logoutButtons = [document.getElementById('auth-logout'), document.getEleme
 let currentAuth = null, signOutFn = null, lastCheck = 0, F = null, db = null;
 
 function message(text, kind = '') { status.textContent = text; status.className = kind; }
-function lock(text, kind = '') {
-  window.BRYCWorkspace?.reset();
+// forget: also clear what this computer keeps for the next visit (signed out).
+function lock(text, kind = '', forget = false) {
+  window.BRYCWorkspace?.reset(forget);
   workspace.hidden = true; loginScreen.hidden = false;
   message(text, kind);
 }
@@ -53,7 +54,7 @@ async function openFromCopy(user) {
 }
 logoutButtons.forEach(button => button?.addEventListener('click', async () => {
   if (currentAuth && signOutFn) await signOutFn(currentAuth);
-  lock('Signed out. Sign in with your BRYC Google account.');
+  lock('Signed out. Sign in with your BRYC Google account.', '', true);
 }));
 
 // One request to RAM HQ, with a fresh sign-in token.
@@ -101,10 +102,10 @@ if (!validConfig) {
     });
     authSdk.onAuthStateChanged(auth, async user => {
       const attempt = ++lastCheck;
-      if (!user) { loginButton.hidden = false; logoutButtons[1].hidden = true; lock('Sign in with your BRYC Google account.'); return; }
+      if (!user) { loginButton.hidden = false; logoutButtons[1].hidden = true; lock('Sign in with your BRYC Google account.', '', true); return; }
       loginButton.hidden = true; logoutButtons[1].hidden = false;
       if (!user.emailVerified || !user.email?.toLowerCase().endsWith('@thebryc.org')) {
-        lock('Access denied: please sign in with your BRYC (@thebryc.org) Google account.', 'error');
+        lock('Access denied: please sign in with your BRYC (@thebryc.org) Google account.', 'error', true);
         return;
       }
       lock('Signed in. Loading RAM HQ…');
