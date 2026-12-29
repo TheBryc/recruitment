@@ -140,6 +140,7 @@ function workspaceEntries(ss, withStudents) {
     { path: 'workspace/schools', json: JSON.stringify(schoolDetails(ss)) },
     { path: 'public/schools', json: JSON.stringify(data.schools.map(s => s.name).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }))) }
   ];
+  textsEntries(ss).forEach(e => entries.push(e));   // the Texts inbox (Texting.gs)
   if (withStudents) data.students.forEach(s => entries.push({ path: 'workspaceStudents/' + s.id, json: JSON.stringify(studentDetail(ss, s.id)) }));
   return entries;
 }

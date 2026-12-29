@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-let data = null, api = null, drawerReturn = null, current = null, readCopy = null, schoolCopy = null, editingGoals = false;
+let data = null, api = null, drawerReturn = null, current = null, readCopy = null, watchCopy = null, schoolCopy = null, editingGoals = false;
 let plan = null, planView = 'week', planEditing = null, planLoading = false, planFresh = false, planFetch = null, editorShown = false, planSlide = null;   // the season plan (Planning.gs)
 
 const PAGES = {
@@ -88,6 +88,7 @@ const clock = d => d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-di
 function load(next, apiFn, opts = {}) {
   data = next; if (apiFn) api = apiFn;
   if (opts.readCopy) readCopy = opts.readCopy;
+  if (opts.watchCopy) watchCopy = opts.watchCopy;
   if (!opts.copy) schoolCopy = null;   // re-read the schools' copy next time
   const me = data.me || {};
   $('#ws-me-name').textContent = me.name || '';
@@ -102,13 +103,14 @@ function load(next, apiFn, opts = {}) {
   options($('#application-decision'), data.lists.decision, 3);
   options($('#schools-status'), data.lists.partnershipStatuses, 2);
   renderAll();
+  txWatch();
   if (!opts.copy) loadTexts(true);
   if (api && !planFresh && !planFetch) { if (!plan) plan = cachedPlan(); fetchPlan(); }   // ready before Planning opens
 }
 
 function reset(forget) {
   txReset();
-  data = null; current = null; readCopy = null; schoolCopy = null; editingGoals = false; plan = null; planEditing = null; planFresh = false; closeDrawer();
+  data = null; current = null; readCopy = null; watchCopy = null; schoolCopy = null; editingGoals = false; plan = null; planEditing = null; planFresh = false; closeDrawer();
   if (forget) try { localStorage.removeItem(PLAN_CACHE); } catch (e) { /* nothing kept */ }
   ['#ws-goals', '#workspace-metrics', '#workspace-pipeline', '#workspace-priority-list', '#workspace-recent', '#prospects-body', '#applications-body', '#fellows-body', '#workspace-tasks', '#schools-body']
     .forEach(s => { const n = $(s); if (n) n.replaceChildren(); });
@@ -784,12 +786,18 @@ function wireTexts(s) {
     if (!to.length) { msg.textContent = 'Choose at least one person to text.'; return; }
     if (!message) { msg.textContent = 'Please write a message.'; return; }
     if (!confirm(`Send this text to ${to.length === 1 ? '1 person' : to.length + ' people'}?\n\n${message}`)) return;
-    b.disabled = true; msg.textContent = 'Sending…';
+    b.disabled = true; body.readOnly = true; msg.textContent = 'Sending…';
+    // Show it in the thread right away.
+    let box = $('#workspace-detail-content .tx-thread-compact');
+    const made = !box; if (made) { box = document.createElement('div'); box.className = 'tx-thread tx-thread-compact'; form.after(box); }
+    const wait = document.createElement('div'); wait.style.display = 'contents';
+    wait.innerHTML = bubbles([{direction: 'Sent', message, status: 'Sending…', sending: true}]);
+    box.append(wait); box.scrollTop = box.scrollHeight;
     try {
       const out = await api('sendText', {brycId: s.id, to, message});
       renderStudent(out.student);
       $('#ws-text-msg').textContent = out.failed.length ? `Sent ${out.sent}. Not sent: ${out.failed.join('; ')}` : `Sent ${out.sent === 1 ? '1 text' : out.sent + ' texts'}.`;
-    } catch (err) { msg.textContent = err.message; b.disabled = false; }
+    } catch (err) { (made ? box : wait).remove(); msg.textContent = err.message; b.disabled = false; body.readOnly = false; }
   });
 }
 
@@ -888,8 +896,10 @@ function renderSchool(s) {
 /* ---------- Texts inbox (one conversation per phone number) ---------- */
 
 let tx = null, txFilter = 'all', txPhone = '', txThread = null, txPicking = false, txTimer = null, txLoading = null;
+let txStop = null, txLive = false, txLoadedAt = 0;   // following new texts through Firebase
+let txPending = [], txQueue = Promise.resolve();     // texts on their way out, shown before RAM HQ answers
 
-function txReset() { tx = null; txPhone = ''; txThread = null; txPicking = false; clearInterval(txTimer); txTimer = null; const l = $('#tx-list'); if (l) l.replaceChildren(); renderTxMain(); txBadge(); }
+function txReset() { tx = null; txPhone = ''; txThread = null; txPicking = false; clearInterval(txTimer); txTimer = null; if (txStop) txStop(); txStop = null; txLive = false; txPending = []; const l = $('#tx-list'); if (l) l.replaceChildren(); renderTxMain(); txBadge(); }
 
 const initials = name => String(name || '?').replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '#';
 const dayKey = iso => new Date(iso).toLocaleDateString('en-CA');
@@ -907,6 +917,13 @@ function segments(text) {
   return gsm ? (len <= 160 ? 1 : Math.ceil(len / 153)) : (len <= 70 ? 1 : Math.ceil(len / 67));
 }
 
+// 8 am to 8 pm Central, worked out here so a page left open stays right.
+function quietNow(t) {
+  if (t.quietFrom === undefined) return !!t.quiet;
+  const hour = Number(new Intl.DateTimeFormat('en-US', {timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23'}).format(new Date()));
+  return hour >= t.quietFrom || hour < t.quietUntil;
+}
+
 // Chat bubbles, oldest first, with a line for each new day.
 function bubbles(messages) {
   let day = '';
@@ -916,9 +933,9 @@ function bubbles(messages) {
     if (m.time) day = dayKey(m.time);
     const meta = out ? [m.label && m.label !== m.staff ? 'To ' + m.label : '', m.staff, segments(m.message) > 1 ? segments(m.message) + ' segments' : '', m.time && clock(new Date(m.time)), failed ? 'Not delivered' : m.status && !/queued|accepted|sent|delivered/i.test(m.status) ? m.status : '']
       : [m.label, m.time && clock(new Date(m.time)), /opt/i.test(m.status) ? m.status : ''];
-    return `${sep}<div class="tx-msg ${out ? 'tx-out' : 'tx-in'}${m.automatic ? ' tx-auto' : ''}${failed ? ' tx-failed' : ''}">
+    return `${sep}<div class="tx-msg ${out ? 'tx-out' : 'tx-in'}${m.automatic ? ' tx-auto' : ''}${m.sending ? ' tx-sending' : ''}${failed ? ' tx-failed' : ''}">
       <div class="tx-bubble">${esc(m.message)}</div>
-      <div class="tx-meta">${esc(meta.filter(Boolean).join(' · '))}${failed && m.error ? `<span class="tx-error">${esc(m.error)}</span>` : ''}</div></div>`;
+      <div class="tx-meta">${esc(meta.filter(Boolean).join(' · '))}${failed && m.error ? `<span class="tx-error">${esc(m.error)}</span>` : ''}${m.key && failed ? `<span class="tx-retry"><button class="workspace-text-button" data-tx-retry="${esc(m.key)}" type="button">Try again</button> · <button class="workspace-text-button" data-tx-discard="${esc(m.key)}" type="button">Remove</button></span>` : ''}</div></div>`;
   }).join('');
 }
 
@@ -926,11 +943,85 @@ async function loadTexts(quiet) {
   if (!api) return;
   if (txLoading) return txLoading;
   txLoading = (async () => {
-    try { tx = await api('texts'); renderTxList(); txBadge(); }
-    catch (e) { if (!quiet) $('#tx-list').innerHTML = `<p class="tx-empty">${esc(e.message)}</p>`; }
+    try { applyInbox(await api('texts')); txLoadedAt = Date.now(); }
+    catch (e) { if (!quiet && !tx) $('#tx-list').innerHTML = `<p class="tx-empty">${esc(e.message)}</p>`; }
     txLoading = null;
   })();
   return txLoading;
+}
+
+// Follows the inbox copy in Firebase, so replies show up on any page within
+// moments of RAM HQ getting them. Without it, the Texts page checks on a timer.
+function txWatch() {
+  if (txStop || !watchCopy) return;
+  txStop = watchCopy('workspace/texts', next => { txLive = true; applyInbox(next); }, () => { txLive = false; txStop = null; });
+}
+
+// A new inbox, from Firebase or RAM HQ. `rev` keeps a slow, older answer from
+// replacing a newer one.
+function applyInbox(next) {
+  if (!data || (tx && next.rev < tx.rev)) return;
+  tx = next; renderTxList(); txBadge();
+  const local = txPhone && threadFromInbox(txPhone);
+  if (local) setThread(local);
+}
+
+// One conversation from the inbox's newest texts. `complete` means none are missing.
+function threadFromInbox(phone) {
+  if (!tx || !tx.recent) return null;
+  const messages = tx.recent.filter(m => m.phone === phone);
+  const c = tx.conversations.find(x => x.phone === phone);
+  const person = c || tx.contacts.find(x => x.phone === phone);
+  if (!person) return null;
+  return {rev: tx.rev, texting: tx.texting, conversation: Object.assign({canText: true, reason: ''}, person), messages, complete: messages.length === (c ? c.count : 0)};
+}
+
+// Shows a conversation, adding to what's already there (each text has its place, `n`).
+function setThread(next) {
+  const was = txThread && txThread.conversation.phone === next.conversation.phone ? txThread : null;
+  if (was && [...was.messages, ...next.messages].every(m => m.n !== undefined)) {
+    const all = new Map([...was.messages, ...next.messages].map(m => [m.n, m]));
+    const newest = next.rev < was.rev ? was : next;
+    next = Object.assign({}, newest, {messages: [...all.values()].sort((a, b) => a.n - b.n)});
+  }
+  txThread = next;
+  showThread();
+}
+
+// Redraws only the messages when it can, so typing is never interrupted.
+function showThread() {
+  const form = $('#tx-form'), th = $('#tx-thread');
+  if (form && th && form.dataset.key === threadKey()) {
+    const atEnd = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
+    th.innerHTML = threadHtml();
+    if (atEnd) th.scrollTop = th.scrollHeight;
+    return;
+  }
+  const old = form && form.dataset.key.split('|')[0] === txPhone ? $('#tx-body') : null;
+  const draft = old && {value: old.value, focused: document.activeElement === old, from: old.selectionStart, to: old.selectionEnd};
+  renderTxMain();
+  const body = $('#tx-body');
+  if (draft && body) { body.value = draft.value; txCount(); if (draft.focused) { body.focus(); body.setSelectionRange(draft.from, draft.to); } }
+}
+
+const threadBlocked = () => { const c = txThread.conversation;
+  return !txThread.texting.ready ? 'Texting isn\'t connected yet. A RAM administrator needs to add the Twilio settings to RAM HQ.'
+    : !c.canText ? `${c.name} can't be texted: ${c.reason.toLowerCase()}.` : ''; };
+const threadKey = () => [txThread.conversation.phone, txThread.conversation.name, txThread.conversation.students.length, threadBlocked(), quietNow(txThread.texting)].join('|');
+const sameText = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+const lastPlace = messages => messages.reduce((n, m) => Math.max(n, m.n ?? -1), -1);
+
+// The conversation plus texts still on their way. Once RAM HQ's own record of a
+// text arrives, it takes the place of the waiting one.
+function threadHtml() {
+  const claimed = new Set(), waiting = [];
+  txPending.filter(p => p.phone === txPhone).forEach(p => {
+    const m = txThread.messages.find(x => x.n > p.after && x.direction === 'Sent' && !claimed.has(x.n) && sameText(x.message, p.message));
+    if (!m) waiting.push(p);
+    else { claimed.add(m.n); if (p.failed) txPending = txPending.filter(x => x !== p); }
+  });
+  const shown = txThread.messages.concat(waiting.map(p => ({key: p.key, direction: 'Sent', time: p.time, message: p.message, staff: '', sending: !p.failed, status: p.failed ? 'Failed' : 'Sending…', error: p.error})));
+  return shown.length ? bubbles(shown) : '<p class="tx-empty">No texts with this number yet.</p>';
 }
 
 function txBadge() {
@@ -944,11 +1035,14 @@ function openTexts() {
   loadTexts().then(() => { if (txPhone) loadThread(txPhone, true); });
   renderTxMain();
   clearInterval(txTimer);
-  // While the Texts page is open, check for new replies every 45 seconds.
+  txWatch();
+  // New texts arrive through Firebase. In case that stops working, also check
+  // RAM HQ: every 45 seconds without Firebase, every 2 minutes with it.
   txTimer = setInterval(() => {
     if (!$('#staff-texts')?.classList.contains('active')) { clearInterval(txTimer); txTimer = null; return; }
     if (document.hidden) return;
-    loadTexts(true).then(() => { if (txPhone && !$('#tx-body')?.value) loadThread(txPhone, true); });
+    if (txLive && Date.now() - txLoadedAt < 120000) return;
+    loadTexts(true).then(() => { if (txPhone && !tx?.recent) loadThread(txPhone, true); });
   }, 45000);
 }
 
@@ -973,13 +1067,13 @@ async function loadThread(phone, quiet) {
   $('#tx-app')?.classList.add('show-thread');
   renderTxList();
   if (!quiet || !txThread || txThread.conversation.phone !== phone) { txThread = null; renderTxMain(); }
+  const local = threadFromInbox(phone);
+  if (local) { setThread(local); if (txLive && local.complete) return; }
   try {
     const out = await api('textThread', {phone});
     if (txPhone !== phone) return;
-    const draft = $('#tx-body')?.value || '';
-    txThread = out; renderTxMain();
-    if (draft && $('#tx-body')) { $('#tx-body').value = draft; txCount(); }
-  } catch (e) { if (!quiet) $('#tx-main').innerHTML = `<p class="tx-empty">${esc(e.message)}</p>`; }
+    setThread(out);
+  } catch (e) { if (!quiet && !txThread) $('#tx-main').innerHTML = `<p class="tx-empty">${esc(e.message)}</p>`; }
 }
 
 function renderTxMain() {
@@ -987,24 +1081,22 @@ function renderTxMain() {
   if (txPicking) return renderTxPicker();
   if (!txPhone) { main.innerHTML = `<div class="tx-blank"><div class="tx-blank-icon" aria-hidden="true">💬</div><p>Pick a conversation, or start a new one with the pencil button.</p></div>`; return; }
   if (!txThread) { main.innerHTML = '<p class="tx-empty">Loading the conversation…</p>'; return; }
-  const c = txThread.conversation, t = txThread.texting;
-  const blocked = !t.ready ? 'Texting isn\'t connected yet. A RAM administrator needs to add the Twilio settings to RAM HQ.'
-    : !c.canText ? `${c.name} can't be texted: ${c.reason.toLowerCase()}.` : '';
+  const c = txThread.conversation, t = txThread.texting, quiet = quietNow(t), blocked = threadBlocked();
   main.innerHTML = `<header class="tx-head">
       <button class="tx-back" id="tx-back" type="button" aria-label="Back to conversations">←</button>
       <span class="tx-avatar" aria-hidden="true">${esc(initials(c.name))}</span>
       <div class="tx-head-who"><strong>${esc(c.name)}</strong><span>${esc(c.display)}${c.who && c.who !== c.name ? ' · ' + esc(c.who) : ''}</span></div>
       <div class="tx-head-students">${c.students.map(s => `<button class="tx-tag tx-student" data-open-student="${esc(s.id)}" type="button">${esc(s.name)} ↗</button>`).join('')}</div>
     </header>
-    <div class="tx-thread" id="tx-thread">${txThread.messages.length ? bubbles(txThread.messages) : '<p class="tx-empty">No texts with this number yet.</p>'}</div>
-    <form class="tx-compose-form" id="tx-form">
+    <div class="tx-thread" id="tx-thread">${threadHtml()}</div>
+    <form class="tx-compose-form" id="tx-form" data-key="${esc(threadKey())}">
       ${blocked ? `<p class="tx-blocked">${esc(blocked)}</p>` : `
       <label class="sr-only" for="tx-body">Message</label>
       <textarea id="tx-body" maxlength="${t.maxLength}" rows="2" placeholder="Type your message…"></textarea>
       <div class="tx-compose-bar"><span id="tx-count" class="tx-count">0 / ${t.maxLength}</span>
-        ${t.quiet ? '<span class="tx-quiet">Texts can only go out between 8 am and 8 pm Central.</span>' : ''}
+        ${quiet ? '<span class="tx-quiet">Texts can only go out between 8 am and 8 pm Central.</span>' : ''}
         <span class="tx-send-msg" id="tx-send-msg" role="status"></span>
-        <button class="btn btn-primary tx-send" id="tx-send" type="submit" ${t.quiet ? 'disabled' : ''}>Send</button></div>`}
+        <button class="btn btn-primary tx-send" id="tx-send" type="submit" ${quiet ? 'disabled' : ''}>Send</button></div>`}
     </form>`;
   const th = $('#tx-thread'); th.scrollTop = th.scrollHeight;
 }
@@ -1014,19 +1106,55 @@ function txCount() {
   $('#tx-count').textContent = `${n} / ${txThread.texting.maxLength}${seg > 1 ? ` · ${seg} segments` : ''}`;
 }
 
-async function txSend(e) {
+// The text shows in the conversation at once; RAM HQ and Twilio finish behind it.
+function txSend(e) {
   e.preventDefault();
-  const body = $('#tx-body'), msg = $('#tx-send-msg'), b = $('#tx-send');
+  const body = $('#tx-body'), msg = $('#tx-send-msg');
   const message = body.value.trim();
   if (!message) { msg.textContent = 'Please write a message.'; return; }
-  b.disabled = true; msg.textContent = 'Sending…';
-  try {
-    const out = await api('textPhone', {phone: txPhone, message});
-    txThread = out; renderTxMain();
-    if (out.failed.length) $('#tx-send-msg').textContent = 'Not sent: ' + out.failed.join('; ');
-    loadTexts(true);
-  } catch (err) { msg.textContent = err.message; b.disabled = false; }
+  const p = {key: crypto.randomUUID(), phone: txPhone, message, time: new Date().toISOString(), after: Math.max(lastPlace(txThread.messages), (tx?.rev ?? 0) - 1)};
+  txPending.push(p);
+  body.value = ''; txCount(); msg.textContent = ''; body.focus();
+  drawPending(true);
+  queueSend(p);
 }
+
+function drawPending(toEnd) {
+  if (!txThread || !$('#tx-thread')) return;
+  showThread();
+  if (toEnd) $('#tx-thread').scrollTop = $('#tx-thread').scrollHeight;
+}
+
+// One at a time, so texts go out in the order they were written.
+function queueSend(p) { txQueue = txQueue.then(() => sendPending(p)); }
+
+async function sendPending(p) {
+  if (!txPending.includes(p)) return;
+  try {
+    // sendId lets RAM HQ recognize the same text if it's tried again.
+    const out = await api('textPhone', {phone: p.phone, message: p.message, sendId: p.key});
+    if (!txPending.includes(p) && !data) return;
+    txPending = txPending.filter(x => x !== p);
+    txPending.filter(x => x.phone === p.phone).forEach(x => { x.after = Math.max(x.after, lastPlace(out.messages)); });
+    if (txPhone === p.phone) {
+      setThread(out);
+      if (out.failed.length) {
+        const body = $('#tx-body'), msg = $('#tx-send-msg');
+        if (msg) msg.textContent = 'Not sent: ' + out.failed.join('; ');
+        if (body && !body.value) { body.value = p.message; txCount(); }
+      }
+    } else if (out.failed.length) feedback(`A text to ${out.conversation.name} was not sent: ${out.failed.join('; ')}`, true);
+    if (!txLive) loadTexts(true);
+  } catch (err) {
+    if (!txPending.includes(p)) return;
+    p.failed = true; p.error = err.message;
+    if (txPhone === p.phone) drawPending();
+    else feedback(`A text to ${displayName(p.phone)} was not sent: ${err.message} Open the conversation to try again.`, true);
+  }
+}
+
+const displayName = phone => (tx && [...tx.conversations, ...tx.contacts].find(x => x.phone === phone)?.name) || phone;
+window.addEventListener('beforeunload', e => { if (txPending.some(p => !p.failed)) e.preventDefault(); });
 
 function renderTxPicker() {
   const main = $('#tx-main');
@@ -1045,9 +1173,11 @@ function renderTxPicker() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tx-open],[data-tx-filter],#tx-new,#tx-back');
+  const t = e.target.closest('[data-tx-open],[data-tx-filter],[data-tx-retry],[data-tx-discard],#tx-new,#tx-back');
   if (!t || !t.closest('#staff') || !api) return;
   if (t.dataset.txOpen) { if (!$('#staff-texts').classList.contains('active')) { closeDrawer(); navigate('texts'); } loadThread(t.dataset.txOpen); }
+  else if (t.dataset.txRetry) { const p = txPending.find(x => x.key === t.dataset.txRetry); if (p) { p.failed = false; p.error = ''; drawPending(true); queueSend(p); } }
+  else if (t.dataset.txDiscard) { txPending = txPending.filter(x => x.key !== t.dataset.txDiscard); drawPending(); }
   else if (t.dataset.txFilter) { txFilter = t.dataset.txFilter; $$('[data-tx-filter]').forEach(b => b.classList.toggle('chosen', b === t)); renderTxList(); }
   else if (t.id === 'tx-new') { txPicking = true; txPhone = ''; renderTxList(); $('#tx-app').classList.add('show-thread'); renderTxMain(); }
   else if (t.id === 'tx-back') { txPicking = false; txPhone = ''; txThread = null; $('#tx-app').classList.remove('show-thread'); renderTxList(); renderTxMain(); }

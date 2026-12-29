@@ -15,7 +15,7 @@ const status = document.getElementById('login-security-status');
 const staffStatus = document.getElementById('auth-status');
 const loginButton = document.getElementById('auth-login');
 const logoutButtons = [document.getElementById('auth-logout'), document.getElementById('login-logout')];
-let currentAuth = null, signOutFn = null, lastCheck = 0, F = null, db = null;
+let currentAuth = null, signOutFn = null, lastCheck = 0, F = null, db = null, fbApp = null;
 
 function message(text, kind = '') { status.textContent = text; status.className = kind; }
 // forget: also clear what this computer keeps for the next visit (signed out).
@@ -40,6 +40,24 @@ async function readCopy(path) {
     return {data: typeof d.json === 'string' ? JSON.parse(d.json) : d,
       updated: typeof when?.toDate === 'function' ? when.toDate() : when ? new Date(when) : null};
   } catch (e) { console.warn('RAM Workspace: Firebase copy unavailable for ' + path, e?.code || e?.message || e); return null; }
+}
+
+// Follows one document of the copy and passes along every change as it happens
+// (new texts). Reading once uses Firebase's small library; following needs the
+// full one, so it loads only now. onStop runs if it can't follow (the workspace
+// then checks RAM HQ on a timer instead). Returns a function that stops it.
+function watchCopy(path, onData, onStop) {
+  let off = null, stopped = false;
+  const fail = e => { if (stopped) return; stopped = true; console.warn('RAM Workspace: live updates unavailable for ' + path, e?.code || e?.message || e); onStop(); };
+  import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js').then(S => {
+    if (stopped) return;
+    off = S.onSnapshot(S.doc(S.getFirestore(fbApp), path), snap => {
+      if (stopped || snap.metadata?.fromCache || !snap.exists()) return;
+      let next; try { next = JSON.parse(snap.data().json); } catch (e) { return; }
+      onData(next);
+    }, fail);
+  }).catch(fail);
+  return () => { stopped = true; if (off) off(); };
 }
 
 // Approved staff see the copy right away. Anyone else waits for RAM HQ, which
@@ -87,6 +105,7 @@ if (!validConfig) {
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-lite.js').catch(() => null)
     ]);
     const app = getApps().some(a => a.name === '[DEFAULT]') ? getApp() : initializeApp(firebaseConfig);
+    fbApp = app;
     const auth = authSdk.getAuth(app);
     if (firestoreSdk) { F = firestoreSdk; db = F.getFirestore(app); }
     currentAuth = auth; signOutFn = authSdk.signOut;
@@ -116,13 +135,13 @@ if (!validConfig) {
       if (attempt !== lastCheck) return;
       if (copy) {
         unlock(copy.me);
-        window.BRYCWorkspace?.load(copy, staffApi, {copy: true, readCopy});
+        window.BRYCWorkspace?.load(copy, staffApi, {copy: true, readCopy, watchCopy});
       }
       try {
         const data = await fresh;
         if (attempt !== lastCheck) return;
         unlock(data.me);
-        window.BRYCWorkspace?.load(data, staffApi, {readCopy});
+        window.BRYCWorkspace?.load(data, staffApi, {readCopy, watchCopy});
       } catch (err) {
         if (attempt !== lastCheck) return;
         // Not approved (or no longer): RAM HQ has the final say.

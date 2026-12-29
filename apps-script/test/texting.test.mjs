@@ -3,14 +3,15 @@
 import {test, beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
 import {Sheet, createEnv, token} from './harness.mjs';
 
-let sheets, ctx, props, twilio;
+let sheets, ctx, props, twilio, doc, firestore, triggers, cache;
 const SID = 'AC' + 'a'.repeat(32);
 const KEY = 'k'.repeat(32);
 
 beforeEach(() => {
-  ({sheets, ctx, props, twilio} = createEnv());
+  ({sheets, ctx, props, twilio, doc, firestore, triggers, cache} = createEnv());
   sheets.STAFF = new Sheet('STAFF', 90, ['Email', 'Name', 'Role', 'Active', 'Added']);
   sheets.STAFF.appendRow(['ana@thebryc.org', 'Ana Staff', 'Staff', true, '']);
 });
@@ -180,7 +181,10 @@ test('Twilio refusing an opted-out number marks it opted out', () => {
 test('setupTexting prints the private webhook address', () => {
   connect(); delete props.TWILIO_WEBHOOK_KEY;
   const url = ctx.setupTexting();
-  assert.match(url, /^https:\/\/script\.google\.com\/macros\/s\/web-app\/exec\?twilio=[0-9a-f]{32}$/);
+  const site = readFileSync(new URL('../../portal-config.js', import.meta.url), 'utf8').match(/https:\/\/script\.google\.com[^'"\s]*/)[0];
+  assert.match(site, /\/exec$/);
+  assert.equal(url.split('?')[0], site, 'the public address the site uses, never the editor-only /dev one');
+  assert.match(url, /\?twilio=[0-9a-f]{32}$/);
   assert.equal(url.split('=')[1], props.TWILIO_WEBHOOK_KEY);
   assert.ok(sheets.SMS_LOG && sheets.SMS_OPTOUTS);
 });
@@ -309,4 +313,85 @@ test('reactions and STOP do not count as needing a reply', () => {
   const out = ana('texts');
   assert.equal(out.conversations.find(c => c.phone === '2255550123').needsReply, false);
   assert.equal(out.conversations.find(c => c.phone === '2255550199').needsReply, true);
+});
+
+/* ---------- live inbox and quick processing ---------- */
+
+test('a reply reaches the live inbox in Firebase right away', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  reply('2255550123', 'Can we visit Friday?');
+  const inbox = doc('workspace/texts');
+  assert.equal(inbox.rev, sheets.SMS_LOG.rows.length - 1);
+  const c = inbox.conversations.find(x => x.phone === '2255550123');
+  assert.equal(c.preview, 'Can we visit Friday?'); assert.equal(c.needsReply, true);
+  const last = inbox.recent.at(-1);
+  assert.equal(last.message, 'Can we visit Friday?'); assert.equal(last.phone, '2255550123'); assert.equal(last.n, inbox.rev - 1);
+  assert.equal('quiet' in inbox.texting, false, 'the site works out quiet hours itself');
+  const thread = ana('textThread', {phone: '2255550123'});
+  assert.equal(thread.messages.at(-1).n, last.n, 'the same text has the same place in both');
+});
+
+test('Firebase being down never loses a reply or a text', () => {
+  connect(); applicant({'Text Consent': 'Yes'}); firestore.down = true;
+  reply('2255550123', 'Hello');
+  assert.equal(log().at(-1).Message, 'Hello');
+  assert.equal(ana('textPhone', {phone: '2255550123', message: 'Hi', sendId: 'a1'}).sent, 1);
+});
+
+test('a text logged while the inbox is being copied is copied too', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  const real = ctx.writeChanged; let raced = false;
+  ctx.writeChanged = (entries, force) => {
+    const n = real(entries, force);
+    if (!raced) { raced = true; ctx.appendByHeader(sheets.SMS_LOG, {Time: new Date(), Direction: 'Received', Phone: '2255550199', Message: 'Second'}); }
+    return n;
+  };
+  reply('2255550123', 'First');
+  assert.deepEqual(doc('workspace/texts').recent.slice(-2).map(m => m.message), ['First', 'Second']);
+});
+
+test('trying a text again never sends it twice', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  const send = () => ana('textPhone', {phone: '2255550123', message: 'Hi there', sendId: 'one'});
+  assert.equal(send().sent, 1);
+  const again = send();
+  assert.equal(again.sent, 1); assert.equal(again.messages.at(-1).message, 'Hi there');
+  assert.equal(sentByStaff().length, 1);
+  cache.set('sms-send-two', 'sending');
+  assert.match(ana('textPhone', {phone: '2255550123', message: 'Hi', sendId: 'two'}).error, /may have already gone out/);
+  assert.equal(sentByStaff().length, 1);
+});
+
+test('a text Twilio refused can be tried again', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  twilio.fail = {to: '+12255550123', body: {code: 30001, message: 'Queue overflow'}};
+  const send = () => ana('textPhone', {phone: '2255550123', message: 'Hi', sendId: 'x'});
+  assert.equal(send().failed.length, 1);
+  twilio.fail = null;
+  assert.equal(send().sent, 1); assert.equal(sentByStaff().length, 1);
+});
+
+test('a new form starts one processing job, which cleans up after itself', () => {
+  connect();
+  const inquiry = first => call({form: 'inquiry', fields: {'Student First Name': first, 'Student Last Name': 'Sample', 'Student Phone': '225-555-0144', School: 'Thrive Academy', 'Current Grade': '8th grade', 'How did you first hear about BRYC?': 'School', 'Text Consent': 'Yes'}});
+  const out = inquiry('Riley'); assert.equal(out.ok, true, out.error);
+  inquiry('Sam');
+  assert.deepEqual(triggers.map(t => t.getHandlerFunction()), ['processSubmissionsSoon'], 'forms that arrive together share one job');
+  ctx.processSubmissionsSoon();
+  assert.equal(triggers.length, 0);
+  assert.equal(sheets.MASTER.rows.length, 3);
+  assert.equal(twilio.sent.length, 1, 'the welcome text went out');
+  inquiry('Lee'); assert.equal(triggers.length, 1, 'the next form starts another');
+});
+
+test('if RAM HQ is busy, the quick job tries again', () => {
+  ctx.LockService = {getScriptLock: () => ({waitLock() {}, tryLock: () => false, releaseLock() {}})};
+  ctx.processSubmissionsSoon();
+  assert.equal(triggers.length, 1);
+});
+
+test('a family still gets its confirmation if the quick job cannot start', () => {
+  ctx.ScriptApp.newTrigger = () => { throw new Error('This script has too many triggers.'); };
+  assert.equal(call({form: 'inquiry', fields: {'Student First Name': 'Riley', 'Student Last Name': 'Sample', 'Student Phone': '225-555-0144', School: 'Thrive Academy', 'Current Grade': '8th grade', 'How did you first hear about BRYC?': 'School'}}).ok, true);
+  assert.equal(cache.has('process-soon'), false);
 });

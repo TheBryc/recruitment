@@ -77,6 +77,11 @@ http.createServer((req, res) => {
         // A Fellow is dismissed: off the Master Fellow List (and past the short cache).
         if (a.op === 'dismiss') { const i = fellowList.rows.findIndex(r => r[0] === a.first); if (i > 0) fellowList.deleteRow(i + 1);
           [...env.cache.keys()].filter(k => k.startsWith('fellows-now:')).forEach(k => env.cache.delete(k)); }
+        // Texting: connect a made-up Twilio, a family's reply, and a number Twilio refuses.
+        if (a.op === 'texting') Object.assign(env.props, {TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_AUTH_TOKEN: 'secret-token', TWILIO_MESSAGING_SERVICE_SID: 'MG' + 'b'.repeat(32), TWILIO_WEBHOOK_KEY: 'k'.repeat(32)});
+        if (a.op === 'reply') { const sid = 'SM' + String(env.twilio.inbound.size + 1).padStart(32, 'c'); env.twilio.inbound.set(sid, {from: '+1' + a.from, body: a.text});
+          env.ctx.doPost({parameter: {twilio: env.props.TWILIO_WEBHOOK_KEY, AccountSid: env.props.TWILIO_ACCOUNT_SID, MessageSid: sid}}); }
+        if (a.op === 'refuse') env.twilio.fail = a.to ? {to: '+1' + a.to, body: {code: 30001, message: 'Queue overflow'}} : null;
         if (a.op === 'sync') env.ctx.syncEverything(env.ctx.SpreadsheetApp.getActiveSpreadsheet());
         if (a.op === 'firestore') return send(res, 200, {docs: [...env.firestore.docs.keys()]});
         return send(res, 200, {ok: true, sheets: Object.fromEntries(Object.entries(env.sheets).map(([k, s]) => [k, s.rows])), mails: env.mails, files: env.savedFiles.map(f => ({folder: f.folder, name: f.name}))});

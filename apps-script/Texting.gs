@@ -32,6 +32,10 @@ const TEXTING = {
   quietUntil: 8,           // ... until 8 am, Central time
   shown: 40,               // texts shown on a student's record
   threadShown: 200,        // texts shown in one Texts inbox conversation
+  recentShown: 400,        // newest texts copied to Firebase for the live inbox
+  // The site's public web app address (submitUrl in portal-config.js). Asking
+  // Google for it from the editor gives a private test address Twilio can't open.
+  webAppUrl: 'https://script.google.com/macros/s/AKfycbyM-d6orJlQzrAQN8W7AZiBWB-3oyFgSxtsmXZmKxkyiYVjz_nRrRL6UWq5ORJMpqYqzQ/exec',
   // Carrier opt-out and opt-in words. Twilio also blocks texts to anyone who
   // replied STOP; these keep RAM HQ in step with it.
   stopWords: ['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'revoke', 'optout'],
@@ -59,7 +63,7 @@ function textingSettings() {
 
 // Run once from the Apps Script editor after adding the three Twilio Script
 // Properties. Makes the webhook key and prints the address to paste into
-// Twilio (Messaging Service → Integration → Send a webhook).
+// Twilio (Messaging Service → Settings → incoming messages → Send a webhook).
 function setupTexting() {
 
   const props = PropertiesService.getScriptProperties();
@@ -70,7 +74,7 @@ function setupTexting() {
   }
   ensureTextingSheets(SpreadsheetApp.getActiveSpreadsheet());
   const settings = textingSettings();
-  const url = ScriptApp.getService().getUrl() + '?twilio=' + key;
+  const url = TEXTING.webAppUrl + '?twilio=' + key;
   console.log((settings.ready ? 'Texting is ready.' : 'Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_MESSAGING_SERVICE_SID in Script Properties, then run this again.')
     + '\nIncoming messages webhook (keep it private):\n' + url);
   return url;
@@ -306,6 +310,8 @@ function staffSendText(ss, staff, payload) {
   const results = chosen.map(r => sendAndLog(ss, settings, sheets,
     { phone: r.phone, who: r.who, brycId: r.brycId || record.values['BRYC ID'], household: household }, message, staff.email));
 
+  pushTexts(ss);
+
   const failed = results.filter(r => !r.ok);
   return {
     sent: results.length - failed.length,
@@ -412,6 +418,7 @@ function handleTwilioInbound(params) {
   const match = whoHasPhone(ss, phone);
   appendByHeader(sheets.log, { Time: new Date(), Direction: 'Received', 'BRYC ID': match.ids.join(', '), 'Household ID': match.household,
     Who: match.who, Phone: phone || cleanValue(checked.body.from), Message: message.replace(/^[=+\-@]/, "'$&"), Status: status, 'Twilio SID': sid, Staff: '', Error: '' });
+  pushTexts(ss);
 
   return reply();
 }
@@ -511,6 +518,14 @@ function staffNames(ss) {
 }
 
 
+// The same, plus which conversation it's in and its place in SMS_LOG (`n`), so
+// the site can add new texts to a conversation without repeating any.
+function inboxMessage(r, n, names) {
+
+  return Object.assign(textMessageView(r, names), { n: n, phone: textablePhone(r.Phone) });
+}
+
+
 function textMessageView(r, names) {
 
   const staff = cleanValue(r.Staff);
@@ -538,16 +553,27 @@ function needsReply(m) {
 }
 
 
-// The inbox: every conversation, newest first, plus everyone who can be
-// texted (for starting a new conversation).
 function staffTexts(ss, staff) {
+
+  const out = inboxData(ss);
+  out.texting.quiet = isQuietHours();
+  return out;
+}
+
+
+// The inbox: every conversation, newest first, everyone who can be texted (for
+// starting a new conversation), and the newest texts. Also copied to Firebase
+// as workspace/texts, which the site listens to for new replies. `rev` counts
+// the texts logged, so the site can tell an older answer from a newer one.
+function inboxData(ss) {
 
   const settings = textingSettings();
   const dir = phoneDirectory(ss);
   const optedOut = optedOutPhones(ss);
   const names = staffNames(ss);
   const threads = new Map();
-  readObjects(ss.getSheetByName(TEXTING.logSheet)).forEach(r => {
+  const logged = readObjects(ss.getSheetByName(TEXTING.logSheet));
+  logged.forEach(r => {
     const phone = textablePhone(r.Phone);
     if (!phone) return;
     const t = threads.get(phone) || { count: 0, last: null };
@@ -567,7 +593,45 @@ function staffTexts(ss, staff) {
     .map(d => ({ phone: d.phone, display: displayPhone(d.phone), name: d.name, who: d.who.join(', '), students: d.students }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  return { texting: { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength }, conversations: conversations, contacts: contacts };
+  const recent = logged.map((r, n) => ({ r: r, n: n })).filter(x => textablePhone(x.r.Phone)).slice(-TEXTING.recentShown)
+    .map(x => inboxMessage(x.r, x.n, names));
+
+  return { rev: logged.length, texting: { ready: settings.ready, maxLength: TEXTING.maxLength, quietFrom: TEXTING.quietFrom, quietUntil: TEXTING.quietUntil },
+    conversations: conversations, contacts: contacts, recent: recent };
+}
+
+
+// Sends the inbox to everyone who has the workspace open. If another text is
+// logged while this one is being copied, it copies again, so the last copy
+// written always has every text. A Firebase problem never stops a text.
+function pushTexts(ss) {
+
+  try {
+    const log = ss.getSheetByName(TEXTING.logSheet);
+    for (let i = 0; i < 3; i++) {
+      const rows = log.getLastRow();
+      withMemo(() => writeChanged(textsEntries(ss), true));
+      if (log.getLastRow() === rows) return;
+    }
+  } catch (err) { console.error('Firebase sync (texts): ' + err.message); }
+}
+
+
+// Fewer texts are copied if they'd be too large for one Firestore document.
+function textsEntries(ss) {
+
+  try {
+    const inbox = inboxData(ss);
+    let json = JSON.stringify(inbox);
+    while (utf8Length(json) > MIRROR.maxBytes && inbox.recent.length) {
+      inbox.recent = inbox.recent.slice(Math.ceil(inbox.recent.length / 2));
+      json = JSON.stringify(inbox);
+    }
+    return [{ path: 'workspace/texts', json: json }];
+  } catch (err) {
+    console.error('Firebase copy of texts: ' + err.message);
+    return [];
+  }
 }
 
 
@@ -577,18 +641,22 @@ function staffTextThread(ss, staff, payload) {
   const phone = textablePhone(payload.phone);
   if (!phone) throw new PortalError('That is not a valid US phone number.');
   const names = staffNames(ss);
-  const rows = readObjects(ss.getSheetByName(TEXTING.logSheet)).filter(r => textablePhone(r.Phone) === phone);
-  const last = rows[rows.length - 1];
+  const logged = readObjects(ss.getSheetByName(TEXTING.logSheet));
+  const rows = logged.map((r, n) => ({ r: r, n: n })).filter(x => textablePhone(x.r.Phone) === phone);
+  const last = rows.length ? rows[rows.length - 1].r : null;
   return {
-    texting: { ready: textingSettings().ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength },
+    rev: logged.length,
+    texting: { ready: textingSettings().ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, quietFrom: TEXTING.quietFrom, quietUntil: TEXTING.quietUntil },
     conversation: conversationHeader(phone, phoneDirectory(ss).get(phone), optedOutPhones(ss), last ? cleanValue(last.Who) : ''),
-    messages: rows.slice(-TEXTING.threadShown).map(r => textMessageView(r, names))
+    messages: rows.slice(-TEXTING.threadShown).map(x => inboxMessage(x.r, x.n, names))
   };
 }
 
 
 // Texts one phone number from the inbox. Same rules as texting from a record:
 // the number must be on MASTER with consent and must not have replied STOP.
+// The site shows the text before this answers. `sendId` names that one text, so
+// trying again after a lost connection can't send it twice.
 function staffTextPhone(ss, staff, payload) {
 
   const settings = textingSettings();
@@ -597,13 +665,22 @@ function staffTextPhone(ss, staff, payload) {
   const phone = textablePhone(payload.phone);
   if (!phone) throw new PortalError('That is not a valid US phone number.');
 
+  const sendId = cleanValue(payload.sendId).replace(/[^\w-]/g, '').slice(0, 60);
+  const cache = CacheService.getScriptCache(), sendKey = sendId ? 'sms-send-' + sendId : '';
+  const before = sendKey ? cache.get(sendKey) : null;
+  if (before === 'sent') return Object.assign(staffTextThread(ss, staff, { phone: phone }), { sent: 1, failed: [] });
+  if (before) throw new PortalError('This text may have already gone out. Check the conversation in a minute before trying again.');
+
   const entry = phoneDirectory(ss).get(phone);
   const header = conversationHeader(phone, entry, optedOutPhones(ss), '');
   if (!header.canText) throw new PortalError(`${header.name} can't be texted: ${header.reason.toLowerCase()}.`);
 
   const sheets = ensureTextingSheets(ss);
   checkDailyLimit(sheets, 1);
+  if (sendKey) cache.put(sendKey, 'sending', 3600);
   const result = sendAndLog(ss, settings, sheets,
     { phone: phone, who: entry.who.join(', '), brycId: entry.students.map(x => x.id).join(', '), household: entry.household }, message, staff.email);
+  if (sendKey) { if (result.ok) cache.put(sendKey, 'sent', 21600); else cache.remove(sendKey); }
+  pushTexts(ss);
   return Object.assign(staffTextThread(ss, staff, { phone: phone }), { sent: result.ok ? 1 : 0, failed: result.ok ? [] : [result.error] });
 }

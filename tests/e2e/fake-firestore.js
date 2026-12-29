@@ -16,3 +16,16 @@ export async function getDoc(ref) {
   if (res.status === 403) throw Object.assign(new Error('Missing or insufficient permissions.'), {code: 'permission-denied'});
   return {exists: () => out.exists, data: () => out.data};
 }
+// The full SDK's onSnapshot, by asking again every quarter second.
+export function onSnapshot(ref, next, fail) {
+  let last = null, off = false;
+  (async function check() {
+    if (off) return;
+    try {
+      const snap = await getDoc(ref), now = snap.exists() ? snap.data().json : '';
+      if (!off && now !== last) { last = now; next(Object.assign(snap, {metadata: {fromCache: false}})); }
+    } catch (e) { if (!off) fail(e); return; }
+    setTimeout(check, 250);
+  })();
+  return () => { off = true; };
+}

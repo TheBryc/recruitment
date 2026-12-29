@@ -5,7 +5,7 @@
 ## What it does
 
 1. The site sends a submission. The script saves it to the matching raw tab (REFERRALS_RAW, INQUIRIES_RAW, or APPLICATIONS_RAW) and answers right away, so families aren't kept waiting.
-   The rest happens in a background job (`processPending`) that runs every 15 minutes. To run it right away, use **RAM HQ → Process new submissions now** in the sheet's menu bar.
+   The rest happens in a background job (`processPending`) that starts within about a minute of a submission (`processSoon`) and also runs every 15 minutes, in case one is missed. To run it right away, use **RAM HQ → Process new submissions now** in the sheet's menu bar.
 2. It matches the student to an existing BRYC ID (same name plus the same student or guardian email or phone) or creates a new one in ID_REGISTRY. Same name and school without matching contact info is flagged as a possible duplicate instead.
 3. It creates or updates the student's MASTER row. Applications outrank inquiries, and inquiries outrank referrals, when answers differ. The first recruitment source is always kept.
 4. It sets Current RAM Status and Next Action. A Next Action typed by staff is never overwritten.
@@ -25,7 +25,7 @@ The public forms can only add submissions. The portal returns data only to a sig
    - Who has access: **Anyone**
 
    Click **Deploy**, approve the permissions, and copy the **Web app URL**.
-5. **Connect the site.** Put that URL in `portal-config.js` as `submitUrl`. Until then, every form stays in preview mode.
+5. **Connect the site.** Put that URL in `portal-config.js` as `submitUrl`, and in `Texting.gs` as `webAppUrl`. Until then, every form stays in preview mode.
 
 If "Anyone" isn't offered in step 4, BRYC's Google Workspace admin has to allow web apps to accept outside users.
 
@@ -170,12 +170,13 @@ RAM HQ is still the record. Every save goes to RAM HQ first, and each page refre
 **How the copy stays current**
 - A family or staff change updates it the moment it's saved.
 - An edit typed into MASTER, TEAM, GOALS, SCHOOLS, SCHOOL_CONTACTS, or SCHOOL_TOUCHPOINTS updates it right away (the same edit trigger that sends status emails).
+- A text sent or received updates the inbox copy (`workspace/texts`) right away. The workspace follows that document, so replies appear on any page without refreshing. If it can't, the Texts page checks RAM HQ every 45 seconds instead.
 - The 15-minute background job checks everything and writes only what changed. Once a day it deletes copies of anything removed from RAM HQ.
 - If Firebase can't be reached, nothing breaks. Pages load straight from RAM HQ, just slower, and the next run catches up.
 
 **Who can read it** (`firestore.rules`): each family account can read only its own portal copy. The workspace copy is readable only by a confirmed `@thebryc.org` Google account that is Active on the TEAM tab. Removing someone from TEAM (or unchecking Active) removes their access to the copy too. The list of school names is public, so the forms can show it. No browser can write or delete anything; only this script can.
 
-**What's in it:** what the portal and workspace display. That includes household contact information, student records, and submitted applications (short responses and links to uploaded files, which still require Drive access to open). Draft answers and student invitations are not copied. Firestore encrypts stored data.
+**What's in it:** what the portal and workspace display. That includes household contact information, text conversations with families, student records, and submitted applications (short responses and links to uploaded files, which still require Drive access to open). Draft answers and student invitations are not copied. Firestore encrypts stored data.
 
 ### Firebase copy setup (one time, about 10 minutes)
 
@@ -214,7 +215,7 @@ applicationWindows: [
 
 The interest form has its own page (`#inquire`) and needs no account. Students or parents can fill it out. Only the student's name, school, grade, and how they heard about BRYC are required, plus at least one phone number or email for the student or a parent or guardian. Guardian details are optional because younger students often don't know them.
 
-When an interest form is processed (within 15 minutes), the family gets a "Thanks for your interest in BRYC" email at the student and guardian emails they gave. It's logged in EMAIL_LOG.
+When an interest form is processed (usually within a minute or so), the family gets a "Thanks for your interest in BRYC" email at the student and guardian emails they gave. It's logged in EMAIL_LOG.
 
 **Information sheet:** in Apps Script, open **Project Settings → Script Properties** and add `INFO_SHEET_URL` with a link to the sheet. A Google Drive file shared as "Anyone with the link can view" works, and so does a page on thebryc.org. The email's button then opens the sheet. To change the sheet later, update the property; no code change or new deployment is needed. Without the property, the email points families to the application instead.
 
@@ -226,7 +227,9 @@ The team can text a student's household from their record in the RAM Workspace. 
 
 **Who can be texted.** Only numbers whose family checked the optional texting box. It's on every family form that asks for a phone number: **Get more info**, the **application**, the portal's **household** form, and the **onboarding**, **income verification**, and **transportation** forms. One box per form covers the phone numbers on it. Checking it sets **Text Consent** = Yes and **Text Consent Date** on MASTER (added automatically). On the household form it covers every student in the household, opens already checked once they've agreed, and unchecking it there sets Text Consent to No. Leaving it unchecked on any other form doesn't take back consent given earlier. A referral can't opt a family in, because the family didn't give the number themselves: ask them to fill out Get more info. A number that replies **STOP** (or UNSUBSCRIBE, CANCEL, END, QUIT) can't be texted until it replies **START**. The record shows each person and why they can't be texted.
 
-**Welcome text.** Each number that agrees gets one text, sent by the 15-minute background job between 8 am and 8 pm: *"BRYC: Thanks for signing up for updates from Baton Rouge Youth Coalition. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out."* It's logged in SMS_LOG with Staff = "Automatic: opt-in confirmation" and never sent twice to the same number. The first run after setup sends it to everyone who agreed before Twilio was connected (up to 50 per run).
+**Sending.** A text shows in the conversation the moment you click Send, marked *Sending…* until RAM HQ and Twilio answer. If the connection drops, **Try again** can't send it twice: RAM HQ recognizes the same text (`sendId`).
+
+**Welcome text.** Each number that agrees gets one text, sent by the background job (usually within a minute or so) between 8 am and 8 pm: *"BRYC: Thanks for signing up for updates from Baton Rouge Youth Coalition. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out."* It's logged in SMS_LOG with Staff = "Automatic: opt-in confirmation" and never sent twice to the same number. The first run after setup sends it to everyone who agreed before Twilio was connected (up to 50 per run).
 
 **Limits.** Texts go out only from 8 am to 8 pm Central, up to 480 characters (about three texts' worth), and at most 400 a day from RAM HQ. Any active team member can text.
 
@@ -241,8 +244,8 @@ The team can text a student's household from their record in the RAM Workspace. 
    - `TWILIO_AUTH_TOKEN`
    - `TWILIO_MESSAGING_SERVICE_SID`
 4. **Add `Texting.gs`** (**+ → Script**, name it `Texting`) and paste in the file. Paste the new `Code.gs`, `Portal.gs`, and `Staff.gs` too.
-5. **Make the reply address.** Choose `setupTexting` from the function menu, click **Run**, and open **Execution log**. It prints an address ending in `?twilio=...`. It's private: anyone with it could try to post replies, so keep it out of chats and the repository.
-6. **Send replies to RAM HQ.** In Twilio, open the Messaging Service → **Integration** → **Send a webhook**, paste that address as the **Request URL** (method **POST**), and save.
+5. **Make the reply address.** Choose `setupTexting` from the function menu, click **Run**, and open **Execution log**. It prints an address with `/exec?twilio=...` in it (never `/dev`, which Twilio can't open). It's private: anyone with it could try to post replies, so keep it out of chats and the repository.
+6. **Send replies to RAM HQ.** In Twilio, open the Messaging Service → **Settings** (**Integration** in the older layout) → incoming messages → **Send a webhook**, paste that address as the **Request URL** (method **POST**), and save.
 7. **Deploy a new version** (**Deploy → Manage deployments → pencil → Version: New version → Deploy**).
 8. **Test.** Open your own test record in the RAM Workspace, text yourself, and reply. Your reply should appear on the record within a few seconds of refreshing it.
 

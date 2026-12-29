@@ -128,7 +128,8 @@ function doPost(e) {
     }
 
     // Save the raw answers and return right away so families aren't kept
-    // waiting. processPending assigns the BRYC ID and updates MASTER.
+    // waiting. processSoon starts processPending within about a minute, which
+    // assigns the BRYC ID and updates MASTER.
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(formConfig.sheet);
 
     fields['Timestamp'] = new Date();
@@ -155,6 +156,7 @@ function doPost(e) {
     if (payload.form === 'referral') delete fields['Text Consent'];
     if (fields['Text Consent']) ensureHeader(sheet, 'Text Consent');
     appendByHeader(sheet, fields);
+    processSoon();
 
     return jsonResponse({ ok: true });
 
@@ -364,6 +366,33 @@ function onOpen() {
 }
 
 
+// Processes a new submission within about a minute instead of at the next
+// 15-minute run (which still catches anything this misses). Google allows only a
+// few waiting jobs, so submissions that arrive together share one.
+function processSoon() {
+
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache.get('process-soon')) return;
+    cache.put('process-soon', '1', 300);
+    try { ScriptApp.newTrigger('processSubmissionsSoon').timeBased().after(1000).create(); }
+    catch (err) { cache.remove('process-soon'); throw err; }
+  } catch (err) { console.error('Process soon: ' + err.message); }
+}
+
+
+// The one-time job processSoon starts. It clears itself first, so a submission
+// saved while this runs starts another.
+function processSubmissionsSoon() {
+
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === 'processSubmissionsSoon')
+    .forEach(t => ScriptApp.deleteTrigger(t));
+  CacheService.getScriptCache().remove('process-soon');
+  if (processPending() === false) processSoon();   // something else was saving: try again
+}
+
+
 function processPendingNow() {
 
   processPending();
@@ -377,7 +406,7 @@ function processPendingNow() {
 function processPending() {
 
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
+  if (!lock.tryLock(5000)) return false;
 
   try {
 

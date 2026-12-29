@@ -957,6 +957,8 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .tx-auto .tx-bubble{background:#fff;border:1px dashed #e7b3c0;color:var(--ink-2)}
 .tx-failed .tx-bubble{background:#fff;border:1px solid #d33;color:var(--ink-2)}
 .tx-meta{font-size:.74rem;color:var(--muted);margin-top:4px;padding:0 6px}
+.tx-sending .tx-bubble{opacity:.6}
+.tx-retry{display:block;margin-top:2px}
 .tx-error{display:block;color:#b3261e;font-weight:600}
 .tx-compose-form{border-top:1px solid var(--line);padding:12px 16px 14px;background:#fff}
 .tx-compose-form textarea{width:100%;border:1px solid var(--line);border-radius:14px;padding:12px 14px;resize:vertical;min-height:58px;font-size:.95rem}

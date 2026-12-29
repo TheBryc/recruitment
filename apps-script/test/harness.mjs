@@ -79,7 +79,7 @@ export function createEnv() {
   const sheets = {}; let id = 1;
   for (const [name, headers] of Object.entries(HEADERS)) sheets[name] = new Sheet(name, id++, headers);
   sheets.LISTS = new Sheet('LISTS', id++); LISTS.forEach(r => sheets.LISTS.appendRow(r));
-  const savedFiles = [], mails = [], cache = new Map(), props = {}, trashed = [];
+  const savedFiles = [], mails = [], cache = new Map(), props = {}, trashed = [], triggers = [];
   // Other spreadsheets the scripts open by ID (the Fellowship sheet): id -> {name: Sheet}.
   const books = {};
   // A stand-in for Firestore: document path -> fields, plus every commit made.
@@ -123,10 +123,12 @@ export function createEnv() {
     SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'PY28 RAM HQ', getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet(n, id++)), getUrl: () => 'https://sheet' }), flush() {},
       openById: key => { if (!books[key]) throw new Error('You do not have access to the requested document.'); return { getSheetByName: n => books[key][n] || null }; } },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v),
+    CacheService: { getScriptCache: () => ({ get: k => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: k => cache.delete(k),
       getAll: keys => Object.fromEntries(keys.filter(k => cache.has(k)).map(k => [k, cache.get(k)])),
       putAll: values => Object.entries(values).forEach(([k, v]) => cache.set(k, v)) }) },
-    ScriptApp: { getOAuthToken: () => 'owner-token', getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/web-app/exec' }) },
+    ScriptApp: { getOAuthToken: () => 'owner-token', getProjectTriggers: () => [...triggers],
+      deleteTrigger: t => { triggers.splice(triggers.indexOf(t), 1); },
+      newTrigger: fn => ({ timeBased: () => ({ after: ms => ({ create: () => { triggers.push({ getHandlerFunction: () => fn, ms }); } }) }) }), getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/editor-only/dev' }) },
     ContentService: { MimeType: {JSON: 'json', XML: 'xml'}, createTextOutput: t => ({ setMimeType: type => ({ body: type === 'json' ? JSON.parse(t) : t, type }) }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : ({INCOME_FOLDER_ID: 'income-folder', UPLOAD_FOLDER_ID: 'folder123'})[k]) ?? null, setProperty: (k, v) => { props[k] = v; } }) },
     Utilities: {
@@ -156,7 +158,7 @@ export function createEnv() {
   for (const file of ['../Code.gs', '../Portal.gs', '../Staff.gs', '../Firebase.gs', '../Texting.gs', '../Planning.gs']) vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), ctx);
   // Tests run on March 1, 2027 unless they set another day with PORTAL.clock.
   vm.runInContext("PORTAL.clock = '2027-03-01T12:00:00-06:00'", ctx);
-  return {sheets, ctx, savedFiles, mails, props, trashed, firestore, cache, books, twilio,
+  return {triggers, sheets, ctx, savedFiles, mails, props, trashed, firestore, cache, books, twilio,
     // A Firestore document's copied JSON (or fields, for staffAccess).
     doc: path => { const f = firestore.docs.get(path); return !f ? null : f.json ? JSON.parse(f.json.stringValue) : f; }};
 }

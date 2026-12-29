@@ -243,6 +243,7 @@ function portalSaveHousehold(ss, user, payload) {
     }
     // Students already in MASTER follow the household's answer (Texting.gs).
     if (textConsent !== wasYes) markTextConsent(ss, householdId, [], textConsent);
+    if (textConsent && !wasYes) processSoon();   // the welcome text
   });
 
   return { state: portalState(ss, user) };
@@ -479,6 +480,7 @@ function portalSubmitApplication(ss, user, payload) {
       'Program Year': fields['Program Year'], 'Submitted At': now, Updated: now
     });
   });
+  processSoon();
 
   sendFamilyEmail(ss, 'Application received', familyRecipients(user.email, household, fields['Guardian Email']), {
     subject: `We received ${fields['Student First Name']}'s BRYC application`,
@@ -583,7 +585,7 @@ function portalSubmitTask(ss, user, payload) {
     appendByHeader(portalSheet(ss, task.sheet), fields);
     updateMasterAfterTask(ss, student.brycId, taskKey, fields, now);
     // The texting box on a follow-up form covers the household's numbers (Texting.gs).
-    if (textConsent) markTextConsent(ss, household['Household ID'], [student.brycId], true);
+    if (textConsent) { markTextConsent(ss, household['Household ID'], [student.brycId], true); processSoon(); }
   });
 
   sendTaskConfirmation(ss, user, household, student, taskKey, fields);
