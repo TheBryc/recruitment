@@ -395,3 +395,123 @@ test('a family still gets its confirmation if the quick job cannot start', () =>
   assert.equal(call({form: 'inquiry', fields: {'Student First Name': 'Riley', 'Student Last Name': 'Sample', 'Student Phone': '225-555-0144', School: 'Thrive Academy', 'Current Grade': '8th grade', 'How did you first hear about BRYC?': 'School'}}).ok, true);
   assert.equal(cache.has('process-soon'), false);
 });
+
+/* ---------- group texts ---------- */
+
+const MOM = '2255550123', KID = '2255550199';
+const start = (extra = {}) => ana('startGroup', Object.assign({brycId: 'PY28-0001', to: [MOM, KID], message: 'Can you both visit Friday?', sendId: 'g1'}, extra));
+// Someone replies in the group: Twilio records it there and forwards an MMS.
+let mm = 0;
+function groupReply(id, from, body, extra = {}) {
+  twilio.groups.get(id).messages.push({sid: 'IMr' + (++mm), author: '+1' + from, body, date_created: new Date().toISOString(), ...extra});
+  const sid = 'MM' + String(mm).padStart(32, 'd'); reply(from, body, sid); return sid;
+}
+const family = () => { connect(); applicant({'Text Consent': 'Yes'}); const out = start(); assert.equal(out.ok, true, out.error); return out.conversation.phone; };
+const optOuts = () => sheets.SMS_OPTOUTS.rows.slice(1).map(r => [r[0], r[1]]);
+
+test('starting a group makes one shared thread and sends the first text', () => {
+  const id = family(), g = twilio.groups.get(id);
+  assert.deepEqual(g.people.map(p => p['MessagingBinding.ProjectedAddress'] || p['MessagingBinding.Address']), ['+12254166964', '+1' + MOM, '+1' + KID]);
+  assert.equal(g.people[1]['MessagingBinding.ProxyAddress'], undefined);
+  assert.deepEqual(g.messages.map(m => m.body), ['Can you both visit Friday?']);
+  assert.equal(sentByStaff().length, 0, 'no separate copies');
+  const c = doc('workspace/texts').conversations.find(x => x.phone === id);
+  assert.equal(c.name, "Jordan's family"); assert.equal(c.group, true); assert.equal(c.canText, true); assert.equal(c.count, 1);
+  assert.match(c.display, /2 people/); assert.equal(c.students[0].id, 'PY28-0001');
+});
+
+test('group replies stay in the group, with who said it; private texts stay private', () => {
+  const id = family();
+  const sid = groupReply(id, MOM, 'Yes!'); groupReply(id, KID, 'ok');
+  reply(MOM, 'Yes!', sid);   // Twilio trying again
+  reply(MOM, 'Just between us', 'SM' + '7'.repeat(32));
+  reply(MOM, 'A private photo caption', 'MM' + '7'.repeat(32));
+  const thread = ana('textThread', {phone: id});
+  assert.deepEqual(thread.messages.map(m => [m.label, m.message]), [[undefined, 'Can you both visit Friday?'], ['Casey Sample', 'Yes!'], ['Jordan', 'ok']]);
+  const priv = ana('textThread', {phone: MOM}).messages.map(m => m.message).slice(1);
+  assert.deepEqual(priv, ['Just between us', 'A private photo caption']);
+  const c = doc('workspace/texts').conversations.find(x => x.phone === id);
+  assert.equal(c.needsReply, true); assert.equal(c.lastWho, 'Jordan');
+});
+
+test('a group reply Twilio records a moment late is still filed in the group', () => {
+  const id = family(); twilio.slept = 0;
+  twilio.onSleep = () => { twilio.onSleep = null; twilio.groups.get(id).messages.push({sid: 'IMlate', author: '+1' + MOM, body: 'Late', date_created: new Date().toISOString()}); };
+  reply(MOM, 'Late', 'MM' + '8'.repeat(32));
+  assert.equal(log().at(-1).Group, id); assert.equal(log().filter(r => r.Message === 'Late').length, 1);
+});
+
+test('the background job picks up group replies that never arrived, once', () => {
+  const id = family();
+  twilio.groups.get(id).messages.push({sid: 'IMmissed', author: '+1' + KID, body: 'Did you get this?', date_created: new Date().toISOString()}, {sid: 'IMpic', author: '+1' + KID, body: null, media: [{sid: 'ME1'}], date_created: new Date().toISOString()});
+  ctx.processPending(); ctx.processPending();
+  assert.deepEqual(log().slice(-2).map(r => [r.Message.slice(0, 17), r.Group]), [['Did you get this?', id], ['(Sent a photo or ', id]]);
+  assert.equal(doc('workspace/texts').rev, sheets.SMS_LOG.rows.length - 1);
+});
+
+test('STOP in a group: that person is opted out, the group continues, and says so', () => {
+  const id = family();
+  groupReply(id, KID, 'STOP');
+  assert.deepEqual(optOuts(), [[KID, 'Opted out']]);
+  let c = ana('textThread', {phone: id}).conversation;
+  assert.equal(c.canText, true); assert.match(c.notice, /Jordan replied STOP/);
+  assert.equal(ana('textPhone', {phone: id, message: 'Still on?', sendId: 'g2'}).sent, 1);
+  assert.equal(log().at(-1).Phone, MOM, 'logged only for who gets it');
+  assert.match(ana('textPhone', {phone: KID, message: 'Hi'}).error, /replied stop/);
+  groupReply(id, MOM, 'stop');
+  assert.match(ana('textPhone', {phone: id, message: 'Hello?'}).error, /everyone in it replied STOP/);
+});
+
+test('a group is one family, at least two people, all agreed', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  assert.match(start({to: [MOM]}).error, /at least two/);
+  assert.match(start({to: [MOM, MOM]}).error, /at least two/);
+  assert.match(start({to: [MOM, '2255550777']}).error, /same student/);
+  assert.match(start({brycId: 'PY28-0002'}).error, /same student/);
+  assert.match(start({message: ' '}).error, /write a message/);
+  setClock('2027-03-01T21:00:00-06:00'); assert.match(start().error, /8 am/); setClock('2027-03-01T12:00:00-06:00');
+  reply(KID, 'STOP'); assert.match(start().error, /replied STOP/);
+  assert.equal(twilio.groups.size, 0);
+  ({sheets, ctx, props, twilio, doc, firestore, triggers, cache} = createEnv());
+  sheets.STAFF = new Sheet('STAFF', 90, ['Email', 'Name', 'Role', 'Active', 'Added']); sheets.STAFF.appendRow(['ana@thebryc.org', 'Ana Staff', 'Staff', true, '']);
+  connect(); applicant(); assert.match(start().error, /no texting consent/); assert.equal(twilio.groups.size, 0);
+});
+
+test('taking consent back closes the group to new texts', () => {
+  const id = family();
+  sheets.MASTER.set(2, col('Text Consent'), 'No');
+  if (sheets.HOUSEHOLDS) { const i = sheets.HOUSEHOLDS.rows[0].indexOf('Text Consent'); if (i >= 0) sheets.HOUSEHOLDS.set(2, i + 1, 'No'); }
+  assert.match(ana('textPhone', {phone: id, message: 'Hi'}).error, /no longer has texting consent/);
+});
+
+test('if someone cannot be added, nothing is sent and it can be tried again', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  twilio.fail = {to: '+1' + KID, body: {code: 50407, message: 'Invalid address'}};
+  assert.match(start().error, /Nothing was sent.*0199.*50407/);
+  assert.equal([...twilio.groups.values()][0].state, 'closed'); assert.equal(sheets.SMS_GROUPS, undefined);
+  twilio.fail = null;
+  assert.equal(start().sent, 1);
+});
+
+test('the same people keep one group, and trying again never sends twice', () => {
+  const id = family();
+  const again = start(); assert.equal(again.conversation.phone, id); assert.equal(twilio.groups.get(id).messages.length, 1);
+  const more = start({sendId: 'g9', message: 'Another', to: [KID, MOM]});
+  assert.equal(more.conversation.phone, id); assert.equal(twilio.groups.size, 1); assert.equal(twilio.groups.get(id).messages.length, 2);
+});
+
+test('a group closed in Twilio is marked closed, and a new one can start', () => {
+  const id = family(); twilio.groups.get(id).state = 'closed';
+  const out = ana('textPhone', {phone: id, message: 'Hi'});
+  assert.equal(out.failed.length, 1); assert.equal(out.conversation.canText, false);
+  assert.notEqual(start({sendId: 'new'}).conversation.phone, id);
+});
+
+test('an older SMS_LOG gets the Group column, and group texts count per person', () => {
+  connect(); applicant({'Text Consent': 'Yes'});
+  const s = sheets.SMS_LOG, i = s.rows[0].indexOf('Group'); s.rows.forEach(r => r.splice(i, 1));
+  start(); assert.ok(s.rows[0].includes('Group')); assert.ok(log().at(-1).Group);
+  vm.runInContext('TEXTING.maxPerDay = ' + 1, ctx);
+  assert.match(start({sendId: 'z'}).error, /at most 1 texts/);
+  assert.match(ana('student', {brycId: 'PY28-0001'}).student.texting.messages.at(-1).who, /group text/);
+});

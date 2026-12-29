@@ -896,12 +896,14 @@ function renderSchool(s) {
 /* ---------- Texts inbox (one conversation per phone number) ---------- */
 
 let tx = null, txFilter = 'all', txPhone = '', txThread = null, txPicking = false, txTimer = null, txLoading = null;
+let txPickGroup = false, txGroup = null;   // starting a group text: the student chosen, who's in it, and the message
 let txStop = null, txLive = false, txLoadedAt = 0;   // following new texts through Firebase
 let txPending = [], txQueue = Promise.resolve();     // texts on their way out, shown before RAM HQ answers
 
-function txReset() { tx = null; txPhone = ''; txThread = null; txPicking = false; clearInterval(txTimer); txTimer = null; if (txStop) txStop(); txStop = null; txLive = false; txPending = []; const l = $('#tx-list'); if (l) l.replaceChildren(); renderTxMain(); txBadge(); }
+function txReset() { tx = null; txPhone = ''; txThread = null; txPicking = false; txGroup = null; clearInterval(txTimer); txTimer = null; if (txStop) txStop(); txStop = null; txLive = false; txPending = []; const l = $('#tx-list'); if (l) l.replaceChildren(); renderTxMain(); txBadge(); }
 
 const initials = name => String(name || '?').replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '#';
+const avatar = c => `<span class="tx-avatar${c.group ? ' tx-avatar-group' : ''}" aria-hidden="true">${c.group ? '👥' : esc(initials(c.name))}</span>`;
 const dayKey = iso => new Date(iso).toLocaleDateString('en-CA');
 const dayLabel = iso => { const d = new Date(iso), t = new Date(), y = new Date(); y.setDate(t.getDate() - 1);
   return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString('en-US', {weekday: 'long', month: 'short', day: 'numeric', year: 'numeric'}); };
@@ -1007,7 +1009,7 @@ function showThread() {
 const threadBlocked = () => { const c = txThread.conversation;
   return !txThread.texting.ready ? 'Texting isn\'t connected yet. A RAM administrator needs to add the Twilio settings to RAM HQ.'
     : !c.canText ? `${c.name} can't be texted: ${c.reason.toLowerCase()}.` : ''; };
-const threadKey = () => [txThread.conversation.phone, txThread.conversation.name, txThread.conversation.students.length, threadBlocked(), quietNow(txThread.texting)].join('|');
+const threadKey = () => [txThread.conversation.phone, txThread.conversation.name, txThread.conversation.students.length, txThread.conversation.notice || '', threadBlocked(), quietNow(txThread.texting)].join('|');
 const sameText = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
 const lastPlace = messages => messages.reduce((n, m) => Math.max(n, m.n ?? -1), -1);
 
@@ -1054,16 +1056,16 @@ function renderTxList() {
   const rows = tx.conversations.filter(c => (txFilter !== 'reply' || c.needsReply)
     && (!q || [c.name, c.who, c.display, c.phone, c.preview, ...c.students.map(s => s.name + ' ' + s.id + ' ' + s.school)].join(' ').toLowerCase().includes(q)));
   list.innerHTML = rows.length ? rows.map(c => `<button class="tx-item${c.phone === txPhone ? ' chosen' : ''}${c.needsReply ? ' unread' : ''}" data-tx-open="${esc(c.phone)}" type="button">
-      <span class="tx-avatar" aria-hidden="true">${esc(initials(c.name))}</span>
+      ${avatar(c)}
       <span class="tx-item-body"><span class="tx-item-top"><strong>${esc(c.name)}</strong><time>${esc(shortWhen(c.lastTime))}</time></span>
-        <span class="tx-preview">${c.lastDirection === 'Sent' ? `<b>${esc(c.lastStaff === 'Automatic welcome text' ? 'Auto' : (c.lastStaff || 'BRYC').split(' ')[0])}:</b> ` : ''}${esc(c.preview)}</span>
-        <span class="tx-tags">${c.students.slice(0, 2).map(s => `<span class="tx-tag">${esc(s.name)}</span>`).join('')}${c.students.length > 2 ? `<span class="tx-tag">+${c.students.length - 2}</span>` : ''}${c.canText ? '' : `<span class="tx-tag gray">${esc(c.reason)}</span>`}</span></span>
+        <span class="tx-preview">${c.lastDirection === 'Sent' ? `<b>${esc(c.lastStaff === 'Automatic welcome text' ? 'Auto' : (c.lastStaff || 'BRYC').split(' ')[0])}:</b> ` : c.lastWho ? `<b>${esc(c.lastWho.split(' ')[0])}:</b> ` : ''}${esc(c.preview)}</span>
+        <span class="tx-tags">${c.group ? '<span class="tx-tag tx-group-tag">Group</span>' : ''}${c.students.slice(0, 2).map(s => `<span class="tx-tag">${esc(s.name)}</span>`).join('')}${c.students.length > 2 ? `<span class="tx-tag">+${c.students.length - 2}</span>` : ''}${c.canText ? '' : `<span class="tx-tag gray">${esc(c.reason)}</span>`}</span></span>
       ${c.needsReply ? '<span class="tx-dot" aria-label="Needs a reply"></span>' : ''}</button>`).join('')
     : `<p class="tx-empty">${tx.conversations.length ? 'No conversations match.' : 'No texts yet. Start one with the pencil button.'}</p>`;
 }
 
 async function loadThread(phone, quiet) {
-  txPhone = phone; txPicking = false;
+  txPhone = phone; txPicking = false; txGroup = null;
   $('#tx-app')?.classList.add('show-thread');
   renderTxList();
   if (!quiet || !txThread || txThread.conversation.phone !== phone) { txThread = null; renderTxMain(); }
@@ -1084,15 +1086,16 @@ function renderTxMain() {
   const c = txThread.conversation, t = txThread.texting, quiet = quietNow(t), blocked = threadBlocked();
   main.innerHTML = `<header class="tx-head">
       <button class="tx-back" id="tx-back" type="button" aria-label="Back to conversations">←</button>
-      <span class="tx-avatar" aria-hidden="true">${esc(initials(c.name))}</span>
+      ${avatar(c)}
       <div class="tx-head-who"><strong>${esc(c.name)}</strong><span>${esc(c.display)}${c.who && c.who !== c.name ? ' · ' + esc(c.who) : ''}</span></div>
       <div class="tx-head-students">${c.students.map(s => `<button class="tx-tag tx-student" data-open-student="${esc(s.id)}" type="button">${esc(s.name)} ↗</button>`).join('')}</div>
     </header>
+    ${c.notice ? `<p class="tx-notice">${esc(c.notice)}</p>` : ''}
     <div class="tx-thread" id="tx-thread">${threadHtml()}</div>
     <form class="tx-compose-form" id="tx-form" data-key="${esc(threadKey())}">
       ${blocked ? `<p class="tx-blocked">${esc(blocked)}</p>` : `
       <label class="sr-only" for="tx-body">Message</label>
-      <textarea id="tx-body" maxlength="${t.maxLength}" rows="2" placeholder="Type your message…"></textarea>
+      <textarea id="tx-body" maxlength="${t.maxLength}" rows="2" placeholder="${c.group ? 'Text everyone in the group…' : 'Type your message…'}"></textarea>
       <div class="tx-compose-bar"><span id="tx-count" class="tx-count">0 / ${t.maxLength}</span>
         ${quiet ? '<span class="tx-quiet">Texts can only go out between 8 am and 8 pm Central.</span>' : ''}
         <span class="tx-send-msg" id="tx-send-msg" role="status"></span>
@@ -1156,14 +1159,71 @@ async function sendPending(p) {
 const displayName = phone => (tx && [...tx.conversations, ...tx.contacts].find(x => x.phone === phone)?.name) || phone;
 window.addEventListener('beforeunload', e => { if (txPending.some(p => !p.failed)) e.preventDefault(); });
 
+// One group per student: the student and parents/guardians on their record who
+// agreed to texts and have their own numbers.
+function groupChoices() {
+  const by = new Map();
+  (tx ? tx.contacts : []).forEach(p => p.students.forEach(s => {
+    if (!by.has(s.id)) by.set(s.id, {id: s.id, name: s.name, school: s.school, people: []});
+    by.get(s.id).people.push(p);
+  }));
+  return [...by.values()].filter(g => g.people.length > 1).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function renderTxGroupForm() {
+  const g = txGroup, t = tx.texting, quiet = quietNow(t);
+  $('#tx-main').innerHTML = `<header class="tx-head"><button class="tx-back tx-back-always" id="tx-group-back" type="button" aria-label="Choose a different student">←</button><div class="tx-head-who"><strong>New group text</strong><span>${esc(g.name)}${g.school ? ' · ' + esc(g.school) : ''}</span></div></header>
+    <form class="tx-picker tx-group-form" id="tx-group-form">
+      <fieldset class="ws-text-to"><legend>Who's in the group</legend>${g.people.map(p => `<label class="ws-check"><input type="checkbox" value="${esc(p.phone)}" checked> ${esc(p.who)} · ${esc(p.display)}</label>`).join('')}</fieldset>
+      <p class="tx-group-warning"><strong>Everyone in the group sees each other's phone numbers and every reply.</strong> For anything private, text one person instead.</p>
+      <label class="ws-detail-field">First message<textarea id="tx-group-body" maxlength="${t.maxLength}" rows="4" placeholder="Hi! This is BRYC Admissions…"></textarea></label>
+      ${quiet ? '<p class="tx-quiet">Texts can only go out between 8 am and 8 pm Central.</p>' : ''}
+      <div class="tx-compose-bar"><span class="tx-send-msg" id="tx-group-msg" role="status"></span><button class="btn btn-primary tx-send" id="tx-group-send" type="submit" ${quiet ? 'disabled' : ''}>Start group</button></div>
+    </form>`;
+  $('#tx-group-body').focus();
+}
+
+async function startGroup(e) {
+  e.preventDefault();
+  const g = txGroup, msg = $('#tx-group-msg'), b = $('#tx-group-send'), body = $('#tx-group-body');
+  const to = [...$('#tx-group-form').querySelectorAll('.ws-text-to input:checked')].map(i => i.value), message = body.value.trim();
+  if (to.length < 2) { msg.textContent = 'Choose at least two people, or text one person instead.'; return; }
+  if (!message) { msg.textContent = 'Please write a message.'; return; }
+  const fields = [...$('#tx-group-form').querySelectorAll('input,textarea')];
+  b.disabled = true; fields.forEach(f => { f.disabled = true; }); msg.textContent = 'Starting the group…';
+  try {
+    const out = await api('startGroup', {brycId: g.id, to, message, sendId: g.sendId});
+    if (!data) return;
+    if (txGroup === g) {   // still on this screen
+      txGroup = null; txPicking = false; txPhone = out.conversation.phone; txThread = null;
+      setThread(out); renderTxList();
+      if (out.failed.length && $('#tx-send-msg')) $('#tx-send-msg').textContent = 'Not sent: ' + out.failed.join('; ');
+    } else if (out.failed.length) feedback(`The group text to ${out.conversation.name} was not sent: ${out.failed.join('; ')}`, true);
+    if (!txLive) loadTexts(true);
+  } catch (err) {
+    if (txGroup !== g) { feedback(`The group text for ${g.name} was not sent: ${err.message}`, true); return; }
+    msg.textContent = err.message; b.disabled = false; fields.forEach(f => { f.disabled = false; });
+  }
+}
+
 function renderTxPicker() {
-  const main = $('#tx-main');
+  if (txGroup) return renderTxGroupForm();
+  const main = $('#tx-main'), canGroup = !!tx?.texting.groups;
+  if (!canGroup) txPickGroup = false;
   const people = tx ? tx.contacts : [];
   main.innerHTML = `<header class="tx-head"><button class="tx-back" id="tx-back" type="button" aria-label="Back to conversations">←</button><div class="tx-head-who"><strong>New text</strong><span>Students and parents/guardians who agreed to texts</span></div></header>
-    <div class="tx-picker"><label class="workspace-search-label">Who do you want to text?<input id="tx-pick-search" type="search" placeholder="Student, parent/guardian, school, or phone number"/></label>
+    <div class="tx-picker">${canGroup ? `<div class="tx-filters tx-pick-kind" role="group" aria-label="Kind of text"><button class="${txPickGroup ? '' : 'chosen'}" data-tx-kind="one" aria-pressed="${!txPickGroup}" type="button">One person</button><button class="${txPickGroup ? 'chosen' : ''}" data-tx-kind="group" aria-pressed="${txPickGroup}" type="button">Start a group text</button></div>` : ''}
+    <label class="workspace-search-label">${txPickGroup ? 'Which student\'s family?' : 'Who do you want to text?'}<input id="tx-pick-search" type="search" placeholder="Student, parent/guardian, school, or phone number"/></label>
     <div class="tx-pick-list" id="tx-pick-list"></div></div>`;
   const draw = () => {
     const q = $('#tx-pick-search').value.trim().toLowerCase();
+    if (txPickGroup) {
+      const all = groupChoices(), found = all.filter(g => !q || [g.name, g.id, g.school, ...g.people.map(p => p.who + ' ' + p.display + ' ' + p.phone)].join(' ').toLowerCase().includes(q)).slice(0, 60);
+      $('#tx-pick-list').innerHTML = found.length ? found.map(g => `<button class="tx-item" data-tx-group="${esc(g.id)}" type="button"><span class="tx-avatar tx-avatar-group" aria-hidden="true">👥</span>
+        <span class="tx-item-body"><span class="tx-item-top"><strong>${esc(g.name)}</strong><time>${g.people.length} people</time></span><span class="tx-preview">${esc(g.people.map(p => p.name).join(', '))}</span></span></button>`).join('')
+        : `<p class="tx-empty">${all.length ? 'No one matches.' : 'No family has two people with different numbers who agreed to texts yet.'}</p>`;
+      return;
+    }
     const rows = people.filter(p => !q || [p.name, p.who, p.display, p.phone, ...p.students.map(s => s.name + ' ' + s.school)].join(' ').toLowerCase().includes(q)).slice(0, 60);
     $('#tx-pick-list').innerHTML = rows.length ? rows.map(p => `<button class="tx-item" data-tx-open="${esc(p.phone)}" type="button"><span class="tx-avatar" aria-hidden="true">${esc(initials(p.name))}</span>
       <span class="tx-item-body"><span class="tx-item-top"><strong>${esc(p.who)}</strong><time>${esc(p.display)}</time></span><span class="tx-tags">${p.students.map(s => `<span class="tx-tag">${esc(s.name)}${s.school ? ' · ' + esc(s.school) : ''}</span>`).join('')}</span></span></button>`).join('')
@@ -1173,17 +1233,20 @@ function renderTxPicker() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tx-open],[data-tx-filter],[data-tx-retry],[data-tx-discard],#tx-new,#tx-back');
+  const t = e.target.closest('[data-tx-open],[data-tx-filter],[data-tx-retry],[data-tx-discard],[data-tx-kind],[data-tx-group],#tx-group-back,#tx-new,#tx-back');
   if (!t || !t.closest('#staff') || !api) return;
   if (t.dataset.txOpen) { if (!$('#staff-texts').classList.contains('active')) { closeDrawer(); navigate('texts'); } loadThread(t.dataset.txOpen); }
+  else if (t.dataset.txKind) { txPickGroup = t.dataset.txKind === 'group'; renderTxMain(); }
+  else if (t.dataset.txGroup) { const g = groupChoices().find(x => x.id === t.dataset.txGroup); if (g) { txGroup = Object.assign(g, {sendId: crypto.randomUUID()}); renderTxMain(); } }
+  else if (t.id === 'tx-group-back') { txGroup = null; renderTxMain(); }
   else if (t.dataset.txRetry) { const p = txPending.find(x => x.key === t.dataset.txRetry); if (p) { p.failed = false; p.error = ''; drawPending(true); queueSend(p); } }
   else if (t.dataset.txDiscard) { txPending = txPending.filter(x => x.key !== t.dataset.txDiscard); drawPending(); }
   else if (t.dataset.txFilter) { txFilter = t.dataset.txFilter; $$('[data-tx-filter]').forEach(b => b.classList.toggle('chosen', b === t)); renderTxList(); }
-  else if (t.id === 'tx-new') { txPicking = true; txPhone = ''; renderTxList(); $('#tx-app').classList.add('show-thread'); renderTxMain(); }
-  else if (t.id === 'tx-back') { txPicking = false; txPhone = ''; txThread = null; $('#tx-app').classList.remove('show-thread'); renderTxList(); renderTxMain(); }
+  else if (t.id === 'tx-new') { txPicking = true; txPickGroup = false; txGroup = null; txPhone = ''; renderTxList(); $('#tx-app').classList.add('show-thread'); renderTxMain(); }
+  else if (t.id === 'tx-back') { txPicking = false; txGroup = null; txPhone = ''; txThread = null; $('#tx-app').classList.remove('show-thread'); renderTxList(); renderTxMain(); }
 });
 document.addEventListener('input', e => { if (e.target.id === 'tx-body') txCount(); else if (e.target.id === 'tx-search') renderTxList(); });
-document.addEventListener('submit', e => { if (e.target.id === 'tx-form') txSend(e); });
+document.addEventListener('submit', e => { if (e.target.id === 'tx-form') txSend(e); else if (e.target.id === 'tx-group-form') startGroup(e); });
 document.addEventListener('keydown', e => { if (e.target.id === 'tx-body' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#tx-form').requestSubmit(); } });
 
 /* ---------- events ---------- */

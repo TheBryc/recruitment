@@ -81,6 +81,11 @@ http.createServer((req, res) => {
         if (a.op === 'texting') Object.assign(env.props, {TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_AUTH_TOKEN: 'secret-token', TWILIO_MESSAGING_SERVICE_SID: 'MG' + 'b'.repeat(32), TWILIO_WEBHOOK_KEY: 'k'.repeat(32)});
         if (a.op === 'reply') { const sid = 'SM' + String(env.twilio.inbound.size + 1).padStart(32, 'c'); env.twilio.inbound.set(sid, {from: '+1' + a.from, body: a.text});
           env.ctx.doPost({parameter: {twilio: env.props.TWILIO_WEBHOOK_KEY, AccountSid: env.props.TWILIO_ACCOUNT_SID, MessageSid: sid}}); }
+        // A reply inside a group: Twilio records it there and forwards an MMS.
+        if (a.op === 'groupReply') { const [id, g] = [...env.twilio.groups].at(-1), n = env.twilio.inbound.size + 1;
+          g.messages.push({sid: 'IMr' + n, author: '+1' + a.from, body: a.text, date_created: new Date().toISOString()});
+          const sid = 'MM' + String(n).padStart(32, 'd'); env.twilio.inbound.set(sid, {from: '+1' + a.from, body: a.text});
+          env.ctx.doPost({parameter: {twilio: env.props.TWILIO_WEBHOOK_KEY, AccountSid: env.props.TWILIO_ACCOUNT_SID, MessageSid: sid}}); }
         if (a.op === 'refuse') env.twilio.fail = a.to ? {to: '+1' + a.to, body: {code: 30001, message: 'Queue overflow'}} : null;
         if (a.op === 'sync') env.ctx.syncEverything(env.ctx.SpreadsheetApp.getActiveSpreadsheet());
         if (a.op === 'firestore') return send(res, 200, {docs: [...env.firestore.docs.keys()]});

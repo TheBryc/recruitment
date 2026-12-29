@@ -973,7 +973,16 @@ button.ws-pipeline:hover,button.ws-pipeline:focus-visible{background:#faf6f7}
 .tx-blank-icon{font-size:2.6rem;margin-bottom:8px}
 .tx-empty{padding:24px 18px;color:var(--muted);font-size:.9rem;margin:0}
 .tx-picker{padding:16px 20px;overflow-y:auto;min-height:0;flex:1}
-.tx-picker input{width:100%}
+.tx-picker input[type=search]{width:100%}
+.tx-filters.tx-pick-kind{padding:0;border:0;margin-bottom:14px}
+.tx-avatar-group{background:#f1e9ff;font-size:1.05rem}
+.tx-group-tag{background:var(--ink);color:#fff}
+.tx-notice{margin:0;padding:9px 20px;background:#fff6e5;color:#7a4a00;font-size:.84rem;font-weight:600;border-bottom:1px solid var(--line)}
+.tx-group-form .ws-text-to{margin-bottom:12px}
+.tx-group-form .ws-check input{flex:none}
+.tx-group-form textarea{width:100%}
+.tx-group-warning{margin:0 0 14px;padding:11px 14px;border-radius:10px;background:#fff6e5;color:#7a4a00;font-size:.88rem;line-height:1.45}
+.tx-back.tx-back-always{display:block}
 .tx-pick-list{margin-top:12px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .tx-open-links{font-size:.86rem;color:var(--muted);margin:0 0 14px}
 @media (max-width:860px){

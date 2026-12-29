@@ -20,12 +20,18 @@
 const TEXTING = {
   logSheet: 'SMS_LOG',
   optOutSheet: 'SMS_OPTOUTS',
+  groupSheet: 'SMS_GROUPS',
   headers: {
-    SMS_LOG: ['Time', 'Direction', 'BRYC ID', 'Household ID', 'Who', 'Phone', 'Message', 'Status', 'Twilio SID', 'Staff', 'Error'],
+    SMS_LOG: ['Time', 'Direction', 'BRYC ID', 'Household ID', 'Who', 'Phone', 'Message', 'Status', 'Twilio SID', 'Staff', 'Error', 'Group'],
     // One row per phone number; the latest STOP or START wins.
-    SMS_OPTOUTS: ['Phone', 'Status', 'Changed', 'Keyword']
+    SMS_OPTOUTS: ['Phone', 'Status', 'Changed', 'Keyword'],
+    // One row per group text. People is a list of {phone, name, who}.
+    SMS_GROUPS: ['Group ID', 'Name', 'BRYC ID', 'Household ID', 'People', 'Status', 'Created', 'Staff']
   },
   api: 'https://api.twilio.com/2010-04-01/Accounts/',
+  groupApi: 'https://conversations.twilio.com/v1/Conversations',
+  groupAuthor: 'bryc-ram-hq',   // BRYC's name inside a Twilio group
+  groupMax: 9,             // people besides BRYC (Twilio allows 10 in all)
   maxLength: 480,          // about three texts' worth
   maxPerDay: 400,          // a stop against runaway sending
   quietFrom: 20,           // no texts from 8 pm ...
@@ -36,6 +42,7 @@ const TEXTING = {
   // The site's public web app address (submitUrl in portal-config.js). Asking
   // Google for it from the editor gives a private test address Twilio can't open.
   webAppUrl: 'https://script.google.com/macros/s/AKfycbyM-d6orJlQzrAQN8W7AZiBWB-3oyFgSxtsmXZmKxkyiYVjz_nRrRL6UWq5ORJMpqYqzQ/exec',
+  photo: '(Sent a photo or file. It can be opened in Twilio.)',
   // Carrier opt-out and opt-in words. Twilio also blocks texts to anyone who
   // replied STOP; these keep RAM HQ in step with it.
   stopWords: ['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'revoke', 'optout'],
@@ -83,10 +90,9 @@ function setupTexting() {
 
 function ensureTextingSheets(ss) {
 
-  return {
-    log: portalSheetWith(ss, TEXTING.logSheet, TEXTING.headers.SMS_LOG),
-    optOuts: portalSheetWith(ss, TEXTING.optOutSheet, TEXTING.headers.SMS_OPTOUTS)
-  };
+  const log = portalSheetWith(ss, TEXTING.logSheet, TEXTING.headers.SMS_LOG);
+  ensureColumns(log, ['Group']);   // added after the first version
+  return { log: log, optOuts: portalSheetWith(ss, TEXTING.optOutSheet, TEXTING.headers.SMS_OPTOUTS) };
 }
 
 
@@ -196,7 +202,8 @@ function textingView(ss, values) {
   const messages = readObjects(ss.getSheetByName(TEXTING.logSheet))
     .filter(r => phones.has(textablePhone(r.Phone)) || cleanValue(r['BRYC ID']).split(', ').includes(id) || (household && cleanValue(r['Household ID']) === household))
     .slice(-TEXTING.shown)
-    .map(r => Object.assign(textMessageView(r, names), { phone: displayPhone(textablePhone(r.Phone)) }));
+    .map(r => Object.assign(textMessageView(r, names), { phone: displayPhone(textablePhone(r.Phone)) },
+      cleanValue(r.Group) ? { who: cleanValue(r.Who) + ' · group text' } : {}));
 
   return { ready: settings.ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, recipients: recipients, messages: messages };
 }
@@ -334,8 +341,10 @@ function checkMessage(value) {
 function checkDailyLimit(sheets, adding) {
 
   const today = Utilities.formatDate(textingNow(), PORTAL.timeZone, 'yyyy-MM-dd');
+  // A group text counts once for each person it goes to.
   const sentToday = readObjects(sheets.log).filter(r => cleanValue(r.Direction) === 'Sent' && r.Time
-    && Utilities.formatDate(new Date(r.Time), PORTAL.timeZone, 'yyyy-MM-dd') === today).length;
+    && Utilities.formatDate(new Date(r.Time), PORTAL.timeZone, 'yyyy-MM-dd') === today)
+    .reduce((n, r) => n + (cleanValue(r.Group) ? cleanValue(r.Phone).split(',').length : 1), 0);
   if (sentToday + adding > TEXTING.maxPerDay) throw new PortalError(`RAM HQ sends at most ${TEXTING.maxPerDay} texts a day. Please try again tomorrow.`);
 }
 
@@ -357,6 +366,12 @@ function sendAndLog(ss, settings, sheets, to, message, staffEmail) {
 
 function twilioFetch(settings, path, form) {
 
+  return twilioCall(settings, TEXTING.api + encodeURIComponent(settings.sid) + '/' + path, form);
+}
+
+
+function twilioCall(settings, url, form) {
+
   const options = {
     method: form ? 'post' : 'get',
     headers: { Authorization: 'Basic ' + Utilities.base64Encode(settings.sid + ':' + settings.token) },
@@ -364,7 +379,7 @@ function twilioFetch(settings, path, form) {
   };
   if (form) options.payload = form;   // sent as form fields, as Twilio expects
   try {
-    const res = UrlFetchApp.fetch(TEXTING.api + encodeURIComponent(settings.sid) + '/' + path, options);
+    const res = UrlFetchApp.fetch(url, options);
     let body = {};
     try { body = JSON.parse(res.getContentText()); } catch (err) { body = {}; }
     return { code: res.getResponseCode(), body: body };
@@ -408,19 +423,28 @@ function handleTwilioInbound(params) {
   if (checked.code !== 200 || cleanValue(checked.body.direction) !== 'inbound') return reply();
 
   const phone = textablePhone(checked.body.from);
-  const message = cleanValue(checked.body.body).slice(0, CONFIG.maxValueLength);
-  const word = normalizeText(message).replace(/[^a-z]/g, '');
+  const typed = cleanValue(checked.body.body).slice(0, CONFIG.maxValueLength);
+  // Twilio sends replies in a group here too. They belong in the group's conversation.
+  if (phone && /^MM/i.test(sid) && isGroupReply(ss, settings, phone, typed, checked.body.date_created)) { pushTexts(ss); return reply(); }
 
-  let status = 'Received';
-  if (phone && TEXTING.stopWords.includes(word)) { setOptOut(ss, phone, 'Opted out', message); status = 'Opted out (STOP)'; }
-  else if (phone && TEXTING.startWords.includes(word) && optedOutPhones(ss).has(phone)) { setOptOut(ss, phone, 'Opted in', message); status = 'Opted back in'; }
-
+  const status = applyKeyword(ss, phone, typed);
+  const message = typed || (Number(checked.body.num_media) ? TEXTING.photo : '');
   const match = whoHasPhone(ss, phone);
   appendByHeader(sheets.log, { Time: new Date(), Direction: 'Received', 'BRYC ID': match.ids.join(', '), 'Household ID': match.household,
     Who: match.who, Phone: phone || cleanValue(checked.body.from), Message: message.replace(/^[=+\-@]/, "'$&"), Status: status, 'Twilio SID': sid, Staff: '', Error: '' });
   pushTexts(ss);
 
   return reply();
+}
+
+
+// STOP and START, wherever they're sent. Returns the status to log.
+function applyKeyword(ss, phone, message) {
+
+  const word = normalizeText(message).replace(/[^a-z]/g, '');
+  if (phone && TEXTING.stopWords.includes(word)) { setOptOut(ss, phone, 'Opted out', message); return 'Opted out (STOP)'; }
+  if (phone && TEXTING.startWords.includes(word) && optedOutPhones(ss).has(phone)) { setOptOut(ss, phone, 'Opted in', message); return 'Opted back in'; }
+  return 'Received';
 }
 
 
@@ -522,7 +546,16 @@ function staffNames(ss) {
 // the site can add new texts to a conversation without repeating any.
 function inboxMessage(r, n, names) {
 
-  return Object.assign(textMessageView(r, names), { n: n, phone: textablePhone(r.Phone) });
+  const group = cleanValue(r.Group);
+  return Object.assign(textMessageView(r, names), { n: n, phone: threadOf(r) },
+    group && cleanValue(r.Direction) === 'Received' ? { label: cleanValue(r.Who) } : {});
+}
+
+
+// Which conversation a text belongs to: its group, or the phone number.
+function threadOf(r) {
+
+  return cleanValue(r.Group) || textablePhone(r.Phone);
 }
 
 
@@ -573,8 +606,9 @@ function inboxData(ss) {
   const names = staffNames(ss);
   const threads = new Map();
   const logged = readObjects(ss.getSheetByName(TEXTING.logSheet));
+  const groups = new Map(textGroups(ss).map(g => [g.id, g]));
   logged.forEach(r => {
-    const phone = textablePhone(r.Phone);
+    const phone = threadOf(r);
     if (!phone) return;
     const t = threads.get(phone) || { count: 0, last: null };
     t.count++; t.last = r;
@@ -583,9 +617,10 @@ function inboxData(ss) {
 
   const conversations = [...threads.entries()].map(([phone, t]) => {
     const last = textMessageView(t.last, names);
-    return Object.assign(conversationHeader(phone, dir.get(phone), optedOut, cleanValue(t.last.Who)), {
+    const header = isGroupId(phone) ? groupHeader(phone, groups.get(phone), dir, optedOut) : conversationHeader(phone, dir.get(phone), optedOut, cleanValue(t.last.Who));
+    return Object.assign(header, {
       count: t.count, lastTime: last.time, lastDirection: last.direction, preview: last.message.slice(0, 140),
-      lastStaff: last.staff, needsReply: needsReply(last)
+      lastStaff: last.staff, lastWho: isGroupId(phone) ? last.who : '', needsReply: needsReply(last)
     });
   }).sort((a, b) => String(b.lastTime).localeCompare(String(a.lastTime)));
 
@@ -593,10 +628,10 @@ function inboxData(ss) {
     .map(d => ({ phone: d.phone, display: displayPhone(d.phone), name: d.name, who: d.who.join(', '), students: d.students }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  const recent = logged.map((r, n) => ({ r: r, n: n })).filter(x => textablePhone(x.r.Phone)).slice(-TEXTING.recentShown)
+  const recent = logged.map((r, n) => ({ r: r, n: n })).filter(x => threadOf(x.r)).slice(-TEXTING.recentShown)
     .map(x => inboxMessage(x.r, x.n, names));
 
-  return { rev: logged.length, texting: { ready: settings.ready, maxLength: TEXTING.maxLength, quietFrom: TEXTING.quietFrom, quietUntil: TEXTING.quietUntil },
+  return { rev: logged.length, texting: { ready: settings.ready, groups: true, maxLength: TEXTING.maxLength, quietFrom: TEXTING.quietFrom, quietUntil: TEXTING.quietUntil },
     conversations: conversations, contacts: contacts, recent: recent };
 }
 
@@ -638,16 +673,18 @@ function textsEntries(ss) {
 // One conversation: everything sent to or received from a phone number.
 function staffTextThread(ss, staff, payload) {
 
-  const phone = textablePhone(payload.phone);
+  // A phone number, or a group's ID.
+  const phone = isGroupId(payload.phone) ? payload.phone : textablePhone(payload.phone);
   if (!phone) throw new PortalError('That is not a valid US phone number.');
   const names = staffNames(ss);
   const logged = readObjects(ss.getSheetByName(TEXTING.logSheet));
-  const rows = logged.map((r, n) => ({ r: r, n: n })).filter(x => textablePhone(x.r.Phone) === phone);
+  const rows = logged.map((r, n) => ({ r: r, n: n })).filter(x => threadOf(x.r) === phone);
   const last = rows.length ? rows[rows.length - 1].r : null;
   return {
     rev: logged.length,
     texting: { ready: textingSettings().ready, quiet: isQuietHours(), maxLength: TEXTING.maxLength, quietFrom: TEXTING.quietFrom, quietUntil: TEXTING.quietUntil },
-    conversation: conversationHeader(phone, phoneDirectory(ss).get(phone), optedOutPhones(ss), last ? cleanValue(last.Who) : ''),
+    conversation: isGroupId(phone) ? groupHeader(phone, textGroups(ss).find(g => g.id === phone), phoneDirectory(ss), optedOutPhones(ss))
+      : conversationHeader(phone, phoneDirectory(ss).get(phone), optedOutPhones(ss), last ? cleanValue(last.Who) : ''),
     messages: rows.slice(-TEXTING.threadShown).map(x => inboxMessage(x.r, x.n, names))
   };
 }
@@ -662,14 +699,12 @@ function staffTextPhone(ss, staff, payload) {
   const settings = textingSettings();
   if (!settings.ready) throw new PortalError('Texting is not set up yet. A RAM administrator needs to connect Twilio (see the RAM HQ script README).');
   const message = checkMessage(payload.message);
+  if (isGroupId(payload.phone)) return staffTextGroup(ss, staff, settings, payload.phone, message, payload.sendId);
   const phone = textablePhone(payload.phone);
   if (!phone) throw new PortalError('That is not a valid US phone number.');
 
-  const sendId = cleanValue(payload.sendId).replace(/[^\w-]/g, '').slice(0, 60);
-  const cache = CacheService.getScriptCache(), sendKey = sendId ? 'sms-send-' + sendId : '';
-  const before = sendKey ? cache.get(sendKey) : null;
-  if (before === 'sent') return Object.assign(staffTextThread(ss, staff, { phone: phone }), { sent: 1, failed: [] });
-  if (before) throw new PortalError('This text may have already gone out. Check the conversation in a minute before trying again.');
+  const send = sendOnce(payload.sendId);
+  if (send.done) return Object.assign(staffTextThread(ss, staff, { phone: phone }), { sent: 1, failed: [] });
 
   const entry = phoneDirectory(ss).get(phone);
   const header = conversationHeader(phone, entry, optedOutPhones(ss), '');
@@ -677,10 +712,229 @@ function staffTextPhone(ss, staff, payload) {
 
   const sheets = ensureTextingSheets(ss);
   checkDailyLimit(sheets, 1);
-  if (sendKey) cache.put(sendKey, 'sending', 3600);
+  send.start();
   const result = sendAndLog(ss, settings, sheets,
     { phone: phone, who: entry.who.join(', '), brycId: entry.students.map(x => x.id).join(', '), household: entry.household }, message, staff.email);
-  if (sendKey) { if (result.ok) cache.put(sendKey, 'sent', 21600); else cache.remove(sendKey); }
+  send.finish(result.ok);
   pushTexts(ss);
   return Object.assign(staffTextThread(ss, staff, { phone: phone }), { sent: result.ok ? 1 : 0, failed: result.ok ? [] : [result.error] });
+}
+
+
+// Remembers one text by the ID the site gave it, so it can't go out twice.
+function sendOnce(value) {
+
+  const id = cleanValue(value).replace(/[^\w-]/g, '').slice(0, 60);
+  const cache = CacheService.getScriptCache(), key = 'sms-send-' + id;
+  const before = id ? cache.get(key) : null;
+  if (before && before !== 'sent') throw new PortalError('This text may have already gone out. Check the conversation in a minute before trying again.');
+  return {
+    done: before === 'sent',
+    start: () => { if (id) cache.put(key, 'sending', 3600); },
+    finish: ok => { if (id) { if (ok) cache.put(key, 'sent', 21600); else cache.remove(key); } }
+  };
+}
+
+
+/* =========================================================
+   GROUP TEXTS (Twilio Conversations)
+   One shared thread for a student and their parents/guardians: everyone sees
+   each other's number and every reply. One family per group, and only people
+   who agreed to texts. A group is a conversation in the Texts inbox, with
+   Twilio's group ID in place of a phone number. Someone who replies STOP stops
+   getting the group's texts; the rest still do.
+   ========================================================= */
+
+function isGroupId(value) {
+
+  return /^CH[0-9a-f]{32}$/i.test(String(value || ''));
+}
+
+
+function textGroups(ss) {
+
+  return readObjects(ss.getSheetByName(TEXTING.groupSheet)).filter(r => isGroupId(cleanValue(r['Group ID']))).map(r => {
+    let people = [];
+    try { people = JSON.parse(r.People); } catch (err) { people = []; }
+    return { id: cleanValue(r['Group ID']), name: cleanValue(r.Name), brycId: cleanValue(r['BRYC ID']), household: cleanValue(r['Household ID']),
+      people: people, open: cleanValue(r.Status) !== 'Closed', created: r.Created };
+  });
+}
+
+
+// What the inbox shows for a group. Everyone still in it must still be on
+// MASTER with consent; people who replied STOP are skipped by Twilio.
+function groupHeader(id, group, dir, optedOut) {
+
+  const g = group || { name: 'Group text', brycId: '', people: [], open: false };
+  const stopped = g.people.filter(p => optedOut.has(p.phone));
+  const active = g.people.filter(p => !optedOut.has(p.phone));
+  const reason = !g.open ? 'this group is closed. Start a new one' : !active.length ? 'everyone in it replied STOP'
+    : active.some(p => !(dir.get(p.phone) || {}).consent) ? 'someone in it no longer has texting consent on file' : '';
+  const student = g.people.map(p => ((dir.get(p.phone) || {}).students || []).find(s => s.id === g.brycId)).find(Boolean);
+  return { phone: id, group: true, display: `Group text · ${g.people.length} people`, name: g.name, who: g.people.map(p => p.name).join(', '),
+    students: student ? [student] : [], canText: !reason, reason: reason,
+    notice: stopped.length ? `${stopped.map(p => p.name).join(' and ')} replied STOP and won't get these texts.` : '' };
+}
+
+
+// payload: { brycId, to: [phones], message, sendId }. If these people already
+// have an open group, the text goes there.
+function staffStartGroup(ss, staff, payload) {
+
+  const settings = textingSettings();
+  if (!settings.ready) throw new PortalError('Texting is not set up yet. A RAM administrator needs to connect Twilio (see the RAM HQ script README).');
+  const message = checkMessage(payload.message);
+  const id = cleanValue(payload.brycId);
+  const phones = [...new Set((Array.isArray(payload.to) ? payload.to : []).map(textablePhone).filter(Boolean))].sort();
+  if (phones.length < 2) throw new PortalError('A group needs at least two people with different phone numbers.');
+  if (phones.length > TEXTING.groupMax) throw new PortalError(`A group can have at most ${TEXTING.groupMax} people.`);
+
+  const dir = phoneDirectory(ss), optedOut = optedOutPhones(ss);
+  const entries = phones.map(p => dir.get(p));
+  // One family only, so families never see each other's numbers.
+  if (!id || entries.some(e => !e || !e.students.some(s => s.id === id))) throw new PortalError('Everyone in a group must be on the same student\'s record.');
+  const blocked = entries.find(e => !e.consent || optedOut.has(e.phone));
+  if (blocked) throw new PortalError(`${blocked.name} can't be texted: ${optedOut.has(blocked.phone) ? 'replied STOP' : 'no texting consent on file'}.`);
+
+  const existing = textGroups(ss).find(g => g.open && g.people.map(p => p.phone).sort().join() === phones.join());
+  if (existing) return staffTextGroup(ss, staff, settings, existing.id, message, payload.sendId);
+
+  const send = sendOnce(payload.sendId);
+  if (send.done) throw new PortalError('This text already went out. Refresh the page to see it.');
+  checkDailyLimit(ensureTextingSheets(ss), phones.length);
+  send.start();
+
+  let made;
+  try { made = makeTwilioGroup(settings, `BRYC ${id}`, phones); }
+  catch (err) { send.finish(false); throw err; }
+
+  const student = entries[0].students.find(s => s.id === id);
+  appendByHeader(portalSheetWith(ss, TEXTING.groupSheet, TEXTING.headers.SMS_GROUPS), {
+    'Group ID': made, Name: `${student.name.split(/\s+/)[0]}'s family`, 'BRYC ID': id, 'Household ID': entries.map(e => e.household).find(Boolean) || '',
+    People: JSON.stringify(entries.map(e => ({ phone: e.phone, name: e.name, who: e.who.join(', ') }))), Status: 'Open', Created: new Date(), Staff: staff.email });
+  return sendToGroup(ss, staff, settings, textGroups(ss).find(g => g.id === made), message, send);
+}
+
+
+function staffTextGroup(ss, staff, settings, id, message, sendId) {
+
+  const send = sendOnce(sendId);
+  if (send.done) return Object.assign(staffTextThread(ss, staff, { phone: id }), { sent: 1, failed: [] });
+  const group = textGroups(ss).find(g => g.id === id);
+  if (!group) throw new PortalError('We could not find that group.');
+  const header = groupHeader(id, group, phoneDirectory(ss), optedOutPhones(ss));
+  if (!header.canText) throw new PortalError(`${header.name} can't be texted: ${header.reason}.`);
+  checkDailyLimit(ensureTextingSheets(ss), group.people.length);
+  send.start();
+  return sendToGroup(ss, staff, settings, group, message, send);
+}
+
+
+function sendToGroup(ss, staff, settings, group, message, send) {
+
+  const res = twilioCall(settings, `${TEXTING.groupApi}/${group.id}/Messages`, { Author: TEXTING.groupAuthor, Body: message });
+  const ok = res.code >= 200 && res.code < 300;
+  const error = ok ? '' : twilioError(res.body);
+  if (!ok) closeIfGone(ss, settings, group);
+  const optedOut = optedOutPhones(ss);
+  const to = group.people.filter(p => !optedOut.has(p.phone));
+  appendByHeader(ensureTextingSheets(ss).log, { Time: new Date(), Direction: 'Sent', 'BRYC ID': group.brycId, 'Household ID': group.household,
+    Who: to.map(p => p.name).join(', '), Phone: to.map(p => p.phone).join(', '), Message: message, Status: ok ? 'accepted' : 'Failed',
+    'Twilio SID': ok ? cleanValue(res.body.sid) : '', Staff: staff.email, Error: error, Group: group.id });
+  send.finish(ok);
+  pushTexts(ss);
+  return Object.assign(staffTextThread(ss, staff, { phone: group.id }), { sent: ok ? 1 : 0, failed: ok ? [] : [error] });
+}
+
+
+// Makes the shared thread in Twilio: BRYC's number, then each person. If anyone
+// can't be added, the group is closed and nothing is sent.
+function makeTwilioGroup(settings, name, phones) {
+
+  const service = twilioCall(settings, `https://messaging.twilio.com/v1/Services/${encodeURIComponent(settings.service)}/PhoneNumbers`);
+  const from = ((service.body.phone_numbers || [])[0] || {}).phone_number;
+  if (!from) throw new PortalError('Could not look up BRYC\'s texting number: ' + twilioError(service.body));
+
+  const made = twilioCall(settings, TEXTING.groupApi, { FriendlyName: name, MessagingServiceSid: settings.service });
+  const id = cleanValue(made.body.sid);
+  if (made.code >= 300 || !isGroupId(id)) throw new PortalError('Twilio could not start the group: ' + twilioError(made.body));
+
+  [{ Identity: TEXTING.groupAuthor, 'MessagingBinding.ProjectedAddress': from }]
+    .concat(phones.map(p => ({ 'MessagingBinding.Address': '+1' + p })))
+    .forEach((form, i) => {
+      const res = twilioCall(settings, `${TEXTING.groupApi}/${id}/Participants`, form);
+      if (res.code >= 200 && res.code < 300) return;
+      twilioCall(settings, `${TEXTING.groupApi}/${id}`, { State: 'closed' });
+      throw new PortalError(`Nothing was sent. Twilio could not add ${i ? displayPhone(phones[i - 1]) : 'BRYC\'s number'} to the group: ${twilioError(res.body)}`);
+    });
+  return id;
+}
+
+
+// A group closed or deleted in Twilio can't be used again; mark it so a new one can start.
+function closeIfGone(ss, settings, group) {
+
+  const now = twilioCall(settings, `${TEXTING.groupApi}/${group.id}`);
+  if (now.code !== 404 && !(now.code === 200 && now.body.state === 'closed')) return;
+  const sheet = ss.getSheetByName(TEXTING.groupSheet), found = findRow(sheet, 'Group ID', group.id);
+  if (found) writeRow(sheet, found.row, { Status: 'Closed' });
+}
+
+
+// Whether an incoming text was a reply in one of this person's groups. Twilio's
+// own record of the group decides, and any replies in it not logged yet are
+// logged. That record can lag the text by a moment, so it's checked three times.
+function isGroupReply(ss, settings, phone, message, sentAt) {
+
+  const groups = textGroups(ss).filter(g => g.open && g.people.some(p => p.phone === phone));
+  if (!groups.length) return false;
+  const sent = new Date(sentAt || Date.now()).getTime();
+  for (let i = 0; i < 3; i++) {
+    if (i) Utilities.sleep(1500);
+    const found = groups.some(g => syncGroup(ss, settings, g).some(m => m.phone === phone && m.typed === message && !(Math.abs(m.time - sent) > 3 * 60 * 1000)));
+    if (found) return true;
+  }
+  return false;
+}
+
+
+// Logs a group's replies that aren't in SMS_LOG yet, and returns its newest
+// replies. The lock keeps two replies at once from being logged twice.
+// (It's the user lock because processPending already holds the script lock.)
+function syncGroup(ss, settings, group) {
+
+  const res = twilioCall(settings, `${TEXTING.groupApi}/${group.id}/Messages?PageSize=30&Order=desc`);
+  if (res.code !== 200) return [];
+  const replies = (res.body.messages || []).map(m => ({ sid: cleanValue(m.sid), phone: textablePhone(m.author), time: new Date(m.date_created),
+    typed: cleanValue(m.body).slice(0, CONFIG.maxValueLength), photo: !!(m.media && m.media.length) })).filter(m => m.phone).reverse();
+
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(8000)) return [];
+  try {
+    const log = ensureTextingSheets(ss).log;
+    const known = new Set(readObjects(log).map(r => cleanValue(r['Twilio SID'])).filter(Boolean));
+    replies.filter(m => !known.has(m.sid)).forEach(m => {
+      const person = group.people.find(p => p.phone === m.phone);
+      const text = m.typed || (m.photo ? TEXTING.photo : '');
+      appendByHeader(log, { Time: m.time, Direction: 'Received', 'BRYC ID': group.brycId, 'Household ID': group.household,
+        Who: person ? person.name : displayPhone(m.phone), Phone: m.phone, Message: text.replace(/^[=+\-@]/, "'$&"),
+        Status: applyKeyword(ss, m.phone, m.typed), 'Twilio SID': m.sid, Staff: '', Error: '', Group: group.id });
+    });
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  return replies;
+}
+
+
+// The background job's check for group replies that never reached RAM HQ:
+// groups started or texted in the last two weeks.
+function syncGroups(ss) {
+
+  const settings = textingSettings();
+  const open = textGroups(ss).filter(g => g.open);
+  if (!settings.ready || !open.length) return;
+  const since = Date.now() - 14 * 24 * 3600 * 1000, active = new Set();
+  readObjects(ss.getSheetByName(TEXTING.logSheet)).forEach(r => { if (cleanValue(r.Group) && new Date(r.Time).getTime() > since) active.add(cleanValue(r.Group)); });
+  open.filter(g => active.has(g.id) || new Date(g.created).getTime() > since).forEach(g => syncGroup(ss, settings, g));
 }

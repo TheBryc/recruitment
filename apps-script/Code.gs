@@ -462,6 +462,12 @@ function processPending() {
     } catch (err) {
       console.error('Texting confirmations: ' + err.message);
     }
+    // Group text replies that never reached RAM HQ (Texting.gs).
+    try {
+      syncGroups(ss);
+    } catch (err) {
+      console.error('Group texts: ' + err.message);
+    }
     // Refresh the Firebase copy the portal and workspace load from (Firebase.gs).
     try {
       syncEverything(ss);
